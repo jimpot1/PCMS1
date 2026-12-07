@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Supply;
 use App\Services\LowStockRequisitionService;
+use App\Support\DatabaseSearch;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -20,12 +21,13 @@ class SupplyController extends Controller
         // Supplies are department-owned inventory.  A list without a department
         // must never become a "general" inventory list.
         $departmentId = $request->integer('department_id');
+        $searchOperator = DatabaseSearch::likeOperator();
 
         $supplies = Supply::query()
-            ->when($request->search, function ($query, $search) {
-                $query->where(function ($inner) use ($search) {
-                    $inner->where('name', 'ilike', "%{$search}%")
-                        ->orWhere('sku', 'ilike', "%{$search}%");
+            ->when($request->search, function ($query, $search) use ($searchOperator) {
+                $query->where(function ($inner) use ($search, $searchOperator) {
+                    $inner->where('name', $searchOperator, "%{$search}%")
+                        ->orWhere('sku', $searchOperator, "%{$search}%");
                 });
             })
             ->when($request->category, fn ($query, $value) => $query->where('category', $value))

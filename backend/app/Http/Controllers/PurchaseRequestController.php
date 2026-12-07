@@ -12,6 +12,7 @@ use App\Models\Department;
 use App\Services\AnomalyDetectionService;
 use App\Services\LlmAnomalyExplanationService;
 use App\Services\LowStockRequisitionService;
+use App\Support\DatabaseSearch;
 use App\Http\Controllers\SystemSettingController;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -39,6 +40,7 @@ class PurchaseRequestController extends Controller
 
     public function index(Request $request): JsonResponse
     {
+        $searchOperator = DatabaseSearch::likeOperator();
         $requests = PurchaseRequest::query()
             ->with('department', 'requester')
             ->when($request->boolean('mine') || $request->user()?->role === 'Requester', fn ($query) => $query->where('requested_by', $request->user()?->id))
@@ -67,11 +69,11 @@ class PurchaseRequestController extends Controller
             ->when($request->request_type, fn ($query, $value) => $query->where('request_type', $value))
             ->when($request->date_from, fn ($query, $value) => $query->whereDate('created_at', '>=', $value))
             ->when($request->date_to, fn ($query, $value) => $query->whereDate('created_at', '<=', $value))
-            ->when($request->search, function ($query, $value) {
-                $query->where(function ($query) use ($value) {
-                    $query->where('request_number', 'ilike', '%' . trim($value) . '%')
-                        ->orWhere('requested_by_name', 'ilike', '%' . trim($value) . '%')
-                        ->orWhereHas('requester', fn ($requester) => $requester->where('full_name', 'ilike', '%' . trim($value) . '%')->orWhere('email', 'ilike', '%' . trim($value) . '%'));
+            ->when($request->search, function ($query, $value) use ($searchOperator) {
+                $query->where(function ($query) use ($value, $searchOperator) {
+                    $query->where('request_number', $searchOperator, '%' . trim($value) . '%')
+                        ->orWhere('requested_by_name', $searchOperator, '%' . trim($value) . '%')
+                        ->orWhereHas('requester', fn ($requester) => $requester->where('full_name', $searchOperator, '%' . trim($value) . '%')->orWhere('email', $searchOperator, '%' . trim($value) . '%'));
                 });
             })
             ->orderBy('created_at', 'desc')
@@ -87,6 +89,7 @@ class PurchaseRequestController extends Controller
 
     public function supplyQueue(Request $request): JsonResponse
     {
+        $searchOperator = DatabaseSearch::likeOperator();
         $requests = PurchaseRequest::query()
             ->with('department', 'requester')
             ->whereIn('status', ['pending', 'approved', 'partially_released', 'released', 'completed', 'rejected', 'cancelled'])
@@ -102,14 +105,14 @@ class PurchaseRequestController extends Controller
                 };
                 return $status ? $query->whereIn('status', $status === 'released' ? ['released', 'completed'] : [$status]) : $query;
             })
-            ->when($request->filled('search'), function ($query) use ($request) {
+            ->when($request->filled('search'), function ($query) use ($request, $searchOperator) {
                 $search = trim($request->string('search')->toString());
-                $query->where(function ($inner) use ($search) {
-                    $inner->where('request_number', 'ilike', "%{$search}%")
-                        ->orWhere('requested_by_name', 'ilike', "%{$search}%")
+                $query->where(function ($inner) use ($search, $searchOperator) {
+                    $inner->where('request_number', $searchOperator, "%{$search}%")
+                        ->orWhere('requested_by_name', $searchOperator, "%{$search}%")
                         ->orWhereHas('requester', fn ($requester) => $requester
-                            ->where('full_name', 'ilike', "%{$search}%")
-                            ->orWhere('email', 'ilike', "%{$search}%"));
+                            ->where('full_name', $searchOperator, "%{$search}%")
+                            ->orWhere('email', $searchOperator, "%{$search}%"));
                 });
             })
             ->when($request->filled('department_id'), fn ($query) => $query->where('department_id', $request->integer('department_id')))
@@ -244,7 +247,7 @@ class PurchaseRequestController extends Controller
     {
         $search = trim((string) $request->input('search', ''));
         $limit = max(5, min(200, $request->integer('limit', 50)));
-        $searchOperator = DB::connection()->getDriverName() === 'pgsql' ? 'ilike' : 'like';
+        $searchOperator = DatabaseSearch::likeOperator();
 
         $assets = Asset::query()
             ->with('category')
@@ -1886,9 +1889,10 @@ HTML;
             return $asset ? $this->catalogRowForAsset($asset) : null;
         }
 
+        $searchOperator = DatabaseSearch::likeOperator();
         $supply = Supply::query()
-            ->where('name', 'like', "%{$name}%")
-            ->orWhere('sku', 'like', "%{$name}%")
+            ->where('name', $searchOperator, "%{$name}%")
+            ->orWhere('sku', $searchOperator, "%{$name}%")
             ->first();
 
         if ($supply) {
@@ -1896,9 +1900,9 @@ HTML;
         }
 
         $asset = Asset::with('department', 'category')
-            ->where('name', 'like', "%{$name}%")
-            ->orWhere('property_number', 'like', "%{$name}%")
-            ->orWhere('serial_number', 'like', "%{$name}%")
+            ->where('name', $searchOperator, "%{$name}%")
+            ->orWhere('property_number', $searchOperator, "%{$name}%")
+            ->orWhere('serial_number', $searchOperator, "%{$name}%")
             ->first();
 
         return $asset ? $this->catalogRowForAsset($asset) : null;
@@ -2693,7 +2697,7 @@ HTML;
                 ->where('status', 'active')
                 ->where(function ($query) use ($purchaseRequest) {
                     $query->where('department', $purchaseRequest->department_name)
-                        ->orWhere('department', 'like', '%' . $purchaseRequest->department_name . '%');
+                        ->orWhere('department', DatabaseSearch::likeOperator(), '%' . $purchaseRequest->department_name . '%');
                 })
                 ->first();
         }

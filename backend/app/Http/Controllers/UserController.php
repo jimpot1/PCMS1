@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\User;
 use App\Models\DeletedUserHistory;
+use App\Support\DatabaseSearch;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -54,12 +55,13 @@ class UserController
 
     public function index(Request $request): JsonResponse
     {
+        $searchOperator = DatabaseSearch::likeOperator();
         $users = User::query()
-            ->when($request->search, function ($query, $value) {
-                $query->where(function ($q) use ($value) {
-                    $q->where('full_name', 'ilike', "%{$value}%")
-                        ->orWhere('email', 'ilike', "%{$value}%")
-                        ->orWhere('employee_id', 'ilike', "%{$value}%");
+            ->when($request->search, function ($query, $value) use ($searchOperator) {
+                $query->where(function ($q) use ($value, $searchOperator) {
+                    $q->where('full_name', $searchOperator, "%{$value}%")
+                        ->orWhere('email', $searchOperator, "%{$value}%")
+                        ->orWhere('employee_id', $searchOperator, "%{$value}%");
                 });
             })
             ->when($request->role, fn ($query, $value) => $query->where('role', $value))

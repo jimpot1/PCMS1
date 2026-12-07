@@ -8,6 +8,7 @@ use App\Models\AssetUnit;
 use App\Models\PurchaseRequest;
 use App\Models\User;
 use App\Services\AssetUnitService;
+use App\Support\DatabaseSearch;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -24,6 +25,7 @@ class AssetAssignmentController extends Controller
 
     public function index(Request $request): JsonResponse
     {
+        $searchOperator = DatabaseSearch::likeOperator();
         $query = AssetAssignment::query()
             ->with('asset', 'assetUnit', 'assignedTo', 'assignedBy')
             ->orderBy('created_at', 'desc');
@@ -55,20 +57,20 @@ class AssetAssignmentController extends Controller
 
         if ($request->filled('department')) {
             $department = $request->input('department');
-            $query->whereHas('assignedTo', fn ($user) => $user->where('department', 'like', "%{$department}%"));
+            $query->whereHas('assignedTo', fn ($user) => $user->where('department', $searchOperator, "%{$department}%"));
         }
 
         if ($request->filled('search')) {
             $search = $request->input('search');
-            $query->where(function ($subquery) use ($search) {
+            $query->where(function ($subquery) use ($search, $searchOperator) {
                 $subquery
                     ->whereHas('asset', fn ($asset) => $asset
-                        ->where('name', 'like', "%{$search}%")
-                        ->orWhere('property_number', 'like', "%{$search}%"))
+                        ->where('name', $searchOperator, "%{$search}%")
+                        ->orWhere('property_number', $searchOperator, "%{$search}%"))
                     ->orWhereHas('assignedTo', fn ($user) => $user
-                        ->where('full_name', 'like', "%{$search}%")
-                        ->orWhere('employee_id', 'like', "%{$search}%")
-                        ->orWhere('department', 'like', "%{$search}%"));
+                        ->where('full_name', $searchOperator, "%{$search}%")
+                        ->orWhere('employee_id', $searchOperator, "%{$search}%")
+                        ->orWhere('department', $searchOperator, "%{$search}%"));
             });
         }
 

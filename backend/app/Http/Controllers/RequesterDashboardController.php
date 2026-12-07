@@ -7,6 +7,7 @@ use App\Models\AssetTransfer;
 use App\Models\GatePass;
 use App\Models\PurchaseRequest;
 use App\Models\Supply;
+use App\Support\DatabaseSearch;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Crypt;
@@ -53,17 +54,20 @@ class RequesterDashboardController extends Controller
 
     public function recommendationsEndpoint(Request $request): JsonResponse
     {
+        $searchOperator = DatabaseSearch::likeOperator();
         $lineItems = collect($request->input('line_items', []));
         $items = [];
 
-        $lineItems->each(function ($line) use (&$items) {
+        $lineItems->each(function ($line) use (&$items, $searchOperator) {
             $qty = (int) ($line['qty'] ?? $line['quantity'] ?? 0);
             $name = trim((string) ($line['item'] ?? $line['particular'] ?? ''));
             if ($name === '') {
                 return;
             }
 
-            $supply = Supply::where('name', 'like', "%{$name}%")->orWhere('sku', 'like', "%{$name}%")->first();
+            $supply = Supply::where('name', $searchOperator, "%{$name}%")
+                ->orWhere('sku', $searchOperator, "%{$name}%")
+                ->first();
             if ($supply && $qty > (int) $supply->stock) {
                 $items[] = ['type' => 'inventory_limit', 'severity' => 'high', 'message' => "{$name} only has {$supply->stock} unit(s) available."];
             }

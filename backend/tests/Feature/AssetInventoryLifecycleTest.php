@@ -281,7 +281,7 @@ class AssetInventoryLifecycleTest extends TestCase
         ]);
     }
 
-    public function test_duplicate_property_number_returns_field_specific_validation_message(): void
+    public function test_asset_registration_generates_property_number_even_when_one_is_submitted(): void
     {
         $staff = $this->makeUser('PPMO Staff', 'Staff');
         $this->actingAs($staff);
@@ -304,8 +304,13 @@ class AssetInventoryLifecycleTest extends TestCase
             'quantity' => 1,
         ]);
 
-        $response->assertStatus(422)
-            ->assertJsonPath('errors.property_number.0', 'This property number already exists. Please review the existing asset record or choose a different number.');
+        $response->assertCreated()
+            ->assertJsonPath('name', 'New Laptop');
+
+        $generatedPropertyNumber = $response->json('property_number');
+        $this->assertMatchesRegularExpression('/^BCP-PPMO-\d{4}-\d{6}$/', $generatedPropertyNumber);
+        $this->assertNotSame('DUP-1001', $generatedPropertyNumber);
+        $this->assertSame($generatedPropertyNumber, $response->json('asset_id'));
     }
 
     public function test_online_supply_request_routes_to_release_queue_and_deducts_stock_once_on_release(): void

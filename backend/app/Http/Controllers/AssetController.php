@@ -6,6 +6,7 @@ use App\Models\Asset;
 use App\Models\AssetUnit;
 use App\Services\AssetQrCodeService;
 use App\Services\AssetUnitService;
+use App\Support\DatabaseSearch;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -46,7 +47,6 @@ class AssetController extends Controller
     public function store(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'property_number' => ['nullable', 'string', 'max:80', Rule::unique('assets', 'property_number')],
             'serial_number' => ['nullable', 'string', 'max:120'],
             'name' => ['required', 'string', 'max:180'],
             'brand' => ['nullable', 'string', 'max:120'],
@@ -64,8 +64,6 @@ class AssetController extends Controller
             'status' => ['nullable', 'in:available,assigned,transferred,maintenance,damaged,lost,unserviceable,disposed'],
             'remarks' => ['nullable', 'string'],
             'ocr_scan_id' => ['nullable', 'exists:ocr_scans,id'],
-        ], [
-            'property_number.unique' => 'This property number already exists. Please review the existing asset record or choose a different number.',
         ]);
 
         $ocrScanId = $validated['ocr_scan_id'] ?? null;
@@ -76,8 +74,8 @@ class AssetController extends Controller
             $validated['department_id'] ??= \App\Models\Department::query()->value('id');
             $validated['condition'] ??= 'good';
             $validated['status'] ??= 'available';
-            $validated['asset_id'] = $this->generatePropertyNumber();
-            $validated['property_number'] ??= $validated['asset_id'];
+            $validated['property_number'] = $this->generatePropertyNumber();
+            $validated['asset_id'] = $validated['property_number'];
             $validated['available_quantity'] = $validated['quantity'];
 
             $asset = Asset::create($validated);
@@ -329,15 +327,17 @@ class AssetController extends Controller
 
  protected function buildAssetQuery(Request $request)
     {
+     $searchOperator = DatabaseSearch::likeOperator();
+
         return Asset::query()
             ->when($request->boolean('with_trashed'), fn ($query) => $query->withTrashed())
-            ->when($request->search, function ($query, $search) {
-                $query->where(function ($subquery) use ($search) {
-                    $subquery->where('name', 'like', "%{$search}%")
-                        ->orWhere('property_number', 'like', "%{$search}%")
-                        ->orWhere('serial_number', 'like', "%{$search}%")
-                        ->orWhere('brand', 'like', "%{$search}%")
-                        ->orWhere('model', 'like', "%{$search}%");
+         ->when($request->search, function ($query, $search) use ($searchOperator) {
+             $query->where(function ($subquery) use ($search, $searchOperator) {
+                 $subquery->where('name', $searchOperator, "%{$search}%")
+                     ->orWhere('property_number', $searchOperator, "%{$search}%")
+                     ->orWhere('serial_number', $searchOperator, "%{$search}%")
+                     ->orWhere('brand', $searchOperator, "%{$search}%")
+                     ->orWhere('model', $searchOperator, "%{$search}%");
                 });
             })
             ->when($request->category_id, fn ($query, $value) => $query->where('category_id', $value))

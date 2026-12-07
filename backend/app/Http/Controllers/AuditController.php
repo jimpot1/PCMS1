@@ -13,6 +13,7 @@ use App\Models\Department;
 use App\Models\PhysicalAudit;
 use App\Models\Supply;
 use App\Services\AnomalyDetectionService;
+use App\Support\DatabaseSearch;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -33,7 +34,7 @@ class AuditController extends Controller
             'date_to' => ['sometimes', 'nullable', 'date'],
             'area' => ['sometimes', 'nullable', 'string', 'max:180'],
         ]);
-        $searchOperator = DB::connection()->getDriverName() === 'pgsql' ? 'ilike' : 'like';
+        $searchOperator = DatabaseSearch::likeOperator();
         $audits = PhysicalAudit::query()
             ->with('auditScans')
             ->when($filters['status'] ?? null, fn ($query, $value) => $query->where('status', $value))

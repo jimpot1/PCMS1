@@ -8,6 +8,7 @@ use App\Models\AssetTransfer;
 use App\Models\Department;
 use App\Models\User;
 use App\Services\AssetUnitService;
+use App\Support\DatabaseSearch;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -35,6 +36,7 @@ class TransferController extends Controller
 
     public function index(Request $request): JsonResponse
     {
+        $searchOperator = DatabaseSearch::likeOperator();
         $transfers = AssetTransfer::query()
             ->with($this->relations)
             ->when($request->boolean('mine') || $request->user()?->role === 'Requester', fn ($query) => $query->where('requested_by', $request->user()?->id))
@@ -48,16 +50,16 @@ class TransferController extends Controller
             ->when($request->filled('department_id'), fn ($query) => $query->where(function ($q) use ($request) {
                 $q->where('from_department_id', $request->department_id)->orWhere('to_department_id', $request->department_id);
             }))
-            ->when($request->filled('search'), function ($query) use ($request) {
+            ->when($request->filled('search'), function ($query) use ($request, $searchOperator) {
                 $search = $request->search;
-                $query->where(function ($q) use ($search) {
-                    $q->where('transfer_number', 'like', "%{$search}%")
+                $query->where(function ($q) use ($search, $searchOperator) {
+                    $q->where('transfer_number', $searchOperator, "%{$search}%")
                         ->orWhereHas('asset', fn ($asset) => $asset
-                            ->where('name', 'like', "%{$search}%")
-                            ->orWhere('property_number', 'like', "%{$search}%"))
-                        ->orWhereHas('toDepartment', fn ($department) => $department->where('name', 'like', "%{$search}%"))
-                        ->orWhereHas('fromDepartment', fn ($department) => $department->where('name', 'like', "%{$search}%"))
-                        ->orWhereHas('toCustodian', fn ($user) => $user->where('full_name', 'like', "%{$search}%"));
+                            ->where('name', $searchOperator, "%{$search}%")
+                            ->orWhere('property_number', $searchOperator, "%{$search}%"))
+                        ->orWhereHas('toDepartment', fn ($department) => $department->where('name', $searchOperator, "%{$search}%"))
+                        ->orWhereHas('fromDepartment', fn ($department) => $department->where('name', $searchOperator, "%{$search}%"))
+                        ->orWhereHas('toCustodian', fn ($user) => $user->where('full_name', $searchOperator, "%{$search}%"));
                 });
             })
             ->orderByDesc('created_at')

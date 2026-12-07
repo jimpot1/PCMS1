@@ -152,6 +152,7 @@ Route::middleware(['web', 'auth:sanctum', 'active.account', 'delete.admin'])->gr
     Route::patch('/inventory-monitoring/anomalies/{id}/resolve', [AnomalyController::class, 'resolve'])->middleware('role:System Administrator,Property Custodian,PPMO Staff,OIC');
     Route::post('/inventory-monitoring/anomalies/{id}/explain', [AnomalyController::class, 'explain'])->middleware('role:System Administrator,Property Custodian,PPMO Staff,OIC');
     Route::post('/inventory-monitoring/analyze', [AnomalyController::class, 'analyze'])->middleware('role:System Administrator,Property Custodian,PPMO Staff');
+    Route::get('/reports/analytics', [ReportController::class, 'analytics']);
     Route::get('/reports/{type}', [ReportController::class, 'export']);
 });
 
