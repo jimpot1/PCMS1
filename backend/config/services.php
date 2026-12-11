@@ -17,4 +17,13 @@ return [
         'model' => env('OPENAI_MODEL', 'gpt-5.6'),
         'timeout' => (int) env('OPENAI_TIMEOUT', 20),
     ],
+
+    'donations' => [
+        'integration_token' => env('DONATION_INTEGRATION_TOKEN'),
+    ],
+
+    'donation_tracking' => [
+        'supabase_url' => env('ALUMNI_TRACKING_SUPABASE_URL'),
+        'service_role_key' => env('ALUMNI_TRACKING_SUPABASE_SERVICE_ROLE_KEY'),
+    ],
 ];

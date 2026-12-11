@@ -8,6 +8,7 @@ use App\Http\Controllers\AuditController;
 use App\Http\Controllers\DamageReportController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DepartmentController;
+use App\Http\Controllers\DonationHandoverController;
 use App\Http\Controllers\GatePassController;
 use App\Http\Controllers\MaintenanceController;
 use App\Http\Controllers\NotificationController;
@@ -24,12 +25,26 @@ use Illuminate\Support\Facades\Route;
 
 Route::get('/purchase-requests/{purchaseRequest}/receipt/view', [PurchaseRequestController::class, 'receiptDocument']);
 
+Route::post('/integrations/campaign-handover', [DonationHandoverController::class, 'receive'])
+    ->middleware('throttle:30,1');
+Route::get('/integrations/campaign-handover/{reportReference}', [DonationHandoverController::class, 'reportStatus'])
+    ->where('reportReference', '[A-Za-z0-9._-]+')
+    ->middleware('throttle:60,1');
+
 Route::middleware(['web', 'auth:sanctum', 'active.account', 'delete.admin'])->group(function () {
     Route::get('/dashboard', DashboardController::class);
     Route::get('/ppmo/metrics', [DashboardController::class, 'ppmoMetrics'])->middleware('role:PPMO Staff,Property Custodian,OIC');
     Route::get('/notifications', [NotificationController::class, 'index']);
     Route::patch('/notifications/read-all', [NotificationController::class, 'markAllRead']);
     Route::patch('/notifications/{source}/{id}/read', [NotificationController::class, 'markAsRead']);
+    Route::get('/donation-handover/reference-data', [DonationHandoverController::class, 'referenceData'])
+        ->middleware('role:System Administrator,PPMO Staff,Property Custodian,OIC');
+    Route::get('/donation-handover-items', [DonationHandoverController::class, 'index'])
+        ->middleware('role:System Administrator,PPMO Staff,Property Custodian,OIC');
+    Route::patch('/donation-handover-items/{item}/approve', [DonationHandoverController::class, 'approve'])
+        ->middleware('role:System Administrator,PPMO Staff,Property Custodian,OIC');
+    Route::patch('/donation-handover-items/{item}/reject', [DonationHandoverController::class, 'reject'])
+        ->middleware('role:System Administrator,PPMO Staff,Property Custodian,OIC');
     Route::get('/activity-logs', [ActivityLogController::class, 'index']);
 
     Route::middleware('role:Requester')->prefix('requester')->group(function () {

@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\MaintenanceRecord;
 use App\Models\PhysicalAudit;
 use App\Models\Supply;
+use App\Models\DonationHandoverItem;
 use App\Services\RepairFrequencyService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -51,12 +52,56 @@ class NotificationController
                 ->update(['read_at' => now()]);
         }
 
+        if (
+            in_array($user?->role, ['System Administrator', 'PPMO Staff', 'Property Custodian', 'OIC'], true)
+            && Schema::hasTable('donation_handover_items')
+            && Schema::hasTable('donation_handover_item_reads')
+        ) {
+            $now = now();
+            DonationHandoverItem::query()
+                ->where('status', 'pending_review')
+                ->when($user?->role === 'OIC', fn ($query) => $query->where('donation_type', 'supply'))
+                ->orderBy('id')
+                ->get(['id'])
+                ->each(function (DonationHandoverItem $item) use ($user, $now) {
+                    DB::table('donation_handover_item_reads')->insertOrIgnore([
+                        'donation_handover_item_id' => $item->id,
+                        'user_id' => $user->id,
+                        'read_at' => $now,
+                        'created_at' => $now,
+                        'updated_at' => $now,
+                    ]);
+                });
+        }
+
         return response()->json(['message' => 'Notifications marked as read.']);
     }
 
     public function markAsRead(Request $request, string $source, int $id): JsonResponse
     {
         $user = $request->user();
+
+        if ($source === 'donation') {
+            $itemQuery = DB::table('donation_handover_items')->where('id', $id);
+            if ($user?->role === 'OIC') {
+                $itemQuery->where('donation_type', 'supply');
+            }
+
+            if (
+                ! in_array($user?->role, ['System Administrator', 'PPMO Staff', 'Property Custodian', 'OIC'], true)
+                || ! Schema::hasTable('donation_handover_items')
+                || ! $itemQuery->exists()
+            ) {
+                return response()->json(['message' => 'Notification not found.'], 404);
+            }
+
+            DB::table('donation_handover_item_reads')->updateOrInsert(
+                ['donation_handover_item_id' => $id, 'user_id' => $user->id],
+                ['read_at' => now(), 'created_at' => now(), 'updated_at' => now()],
+            );
+
+            return response()->json(['message' => 'Notification marked as read.']);
+        }
 
         $table = $source === 'assignment' ? 'assignment_notifications' : 'transfer_notifications';
 
@@ -89,6 +134,10 @@ class NotificationController
 
         if (Schema::hasTable('transfer_notifications')) {
             $notifications = $notifications->merge($this->transferNotifications($user));
+        }
+
+        if (Schema::hasTable('donation_handover_items')) {
+            $notifications = $notifications->merge($this->donationNotifications($user));
         }
 
         // Operational alerts (anomalies, low stock, maintenance, audits) are
@@ -348,6 +397,47 @@ class NotificationController
             ->values();
     }
 
+    protected function donationNotifications($user)
+    {
+        if (! in_array($user?->role, ['System Administrator', 'PPMO Staff', 'Property Custodian', 'OIC'], true)) {
+            return collect();
+        }
+
+        $items = DonationHandoverItem::query()
+            ->where('status', 'pending_review')
+            ->when($user?->role === 'OIC', fn ($query) => $query->where('donation_type', 'supply'))
+            ->with('report:id,report_reference,campaign_name')
+            ->orderBy('created_at')
+            ->limit(20)
+            ->get();
+        $readIds = DB::table('donation_handover_item_reads')
+            ->where('user_id', $user->id)
+            ->whereIn('donation_handover_item_id', $items->pluck('id'))
+            ->pluck('donation_handover_item_id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+
+        return $items->map(function (DonationHandoverItem $item) use ($user, $readIds) {
+            $type = $item->donation_type === 'asset' ? 'asset_donation' : 'supply_donation';
+
+            return [
+                'id' => $item->id,
+                'source' => 'donation',
+                'type' => $type,
+                'title' => $item->donation_type === 'asset'
+                    ? 'Asset donation awaiting verification'
+                    : 'Supply donation awaiting verification',
+                'message' => "{$item->item_name} ({$item->quantity}) from {$item->report->campaign_name} is pending custodian review.",
+                'donation_item_id' => $item->id,
+                'url' => $this->notificationUrl((object) ['type' => $type], $user),
+                'time' => $this->formatTime($item->created_at),
+                'created_at' => $this->formatTime($item->created_at),
+                'urgent' => true,
+                'read' => in_array($item->id, $readIds, true),
+            ];
+        });
+    }
+
     protected function formatTime($value): ?string
     {
         if ($value instanceof \DateTimeInterface) {
@@ -367,6 +457,20 @@ class NotificationController
     {
         $type = $notice->type ?? null;
         $anomalyId = $notice->anomaly_alert_id ?? $notice->anomaly_id ?? null;
+
+        if (in_array($type, ['asset_donation', 'supply_donation'], true)) {
+            $page = $type === 'asset_donation' ? 'assets' : 'supplies';
+
+            if ($user?->role === 'System Administrator') {
+                return '/?page=' . $page;
+            }
+
+            if ($user?->role === 'PPMO Staff') {
+                return '/ppmo/' . $page;
+            }
+
+            return '/oic/' . $page;
+        }
 
         if ($type === 'anomaly' && ! empty($anomalyId)) {
             return $user?->role === 'System Administrator'
