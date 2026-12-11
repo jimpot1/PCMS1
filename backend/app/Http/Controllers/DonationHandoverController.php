@@ -10,6 +10,7 @@ use App\Models\DonationHandoverItem;
 use App\Models\DonationHandoverReport;
 use App\Models\StockMovement;
 use App\Models\Supply;
+use App\Models\User;
 use App\Services\AssetQrCodeService;
 use App\Services\AssetUnitService;
 use App\Services\DonationHandoverTrackingService;
@@ -20,6 +21,7 @@ use Illuminate\Support\Arr;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -45,7 +47,7 @@ class DonationHandoverController
             'campaign_name' => ['required', 'string', 'max:180'],
             'campaign_ended_at' => $campaignEndDateRules,
             'items' => ['required', 'array', 'min:1', 'max:100'],
-            'items.*' => ['required', 'array:source_item_reference,donation_type,name,quantity,brand,model,serial_number,description,category,condition,unit,unit_price,minimum_stock,expiration_date,estimated_value,donor_name'],
+            'items.*' => ['required', 'array:source_item_reference,donation_type,name,quantity,brand,model,serial_number,description,category,condition,unit,unit_of_measurement,unit_price,minimum_stock,expiration_date,estimated_value,donor_name'],
             'items.*.source_item_reference' => ['required', 'string', 'max:80', 'distinct'],
             'items.*.donation_type' => ['required', Rule::in(['asset', 'supply'])],
             'items.*.name' => ['required', 'string', 'max:180'],
@@ -55,8 +57,9 @@ class DonationHandoverController
             'items.*.serial_number' => ['nullable', 'string', 'max:120'],
             'items.*.description' => ['nullable', 'string', 'max:4000'],
             'items.*.category' => ['nullable', 'string', 'max:100'],
-            'items.*.condition' => ['nullable', Rule::in(['good', 'needs_repair', 'damaged', 'under_inspection', 'unserviceable'])],
+            'items.*.condition' => ['nullable', 'string', 'max:80'],
             'items.*.unit' => ['nullable', 'string', 'max:40'],
+            'items.*.unit_of_measurement' => ['nullable', 'string', 'max:40'],
             'items.*.unit_price' => ['nullable', 'numeric', 'min:0'],
             'items.*.minimum_stock' => ['nullable', 'integer', 'min:0'],
             'items.*.expiration_date' => ['nullable', 'date'],
@@ -64,6 +67,20 @@ class DonationHandoverController
             'items.*.donor_name' => ['nullable', 'string', 'max:150'],
         ]);
         $validated['submission_type'] = $validated['submission_type'] ?? 'campaign_report';
+        foreach ($validated['items'] as $index => &$item) {
+            $unit = trim((string) ($item['unit'] ?? ''));
+            $legacyUnit = trim((string) ($item['unit_of_measurement'] ?? ''));
+            if ($unit !== '' && $legacyUnit !== '' && strcasecmp($unit, $legacyUnit) !== 0) {
+                throw ValidationException::withMessages([
+                    "items.{$index}.unit" => ['The unit and unit_of_measurement values must match.'],
+                ]);
+            }
+            if ($unit === '' && $legacyUnit !== '') {
+                $item['unit'] = $legacyUnit;
+            }
+            unset($item['unit_of_measurement']);
+        }
+        unset($item);
         if ($validated['submission_type'] === 'item_donation' && count($validated['items']) !== 1) {
             throw ValidationException::withMessages([
                 'items' => ['An individual item donation must contain exactly one donated item.'],
@@ -76,6 +93,15 @@ class DonationHandoverController
         }
 
         foreach ($validated['items'] as $index => $item) {
+            if (
+                $item['donation_type'] === 'asset'
+                && isset($item['condition'])
+                && ! in_array($item['condition'], ['good', 'needs_repair', 'damaged', 'under_inspection', 'unserviceable'], true)
+            ) {
+                throw ValidationException::withMessages([
+                    "items.{$index}.condition" => ['The condition is not valid for an asset donation.'],
+                ]);
+            }
             if ($item['donation_type'] === 'supply' && empty($item['unit'])) {
                 throw ValidationException::withMessages([
                     "items.{$index}.unit" => ['The unit field is required for supply donations.'],
@@ -155,6 +181,8 @@ class DonationHandoverController
                     ]);
                 }
 
+                $this->notifyReviewersOfIncomingDonations($report, $validated['items']);
+
                 return $report->load('items');
             });
         } catch (QueryException $exception) {
@@ -185,6 +213,55 @@ class DonationHandoverController
         }
 
         return response()->json($this->reportReceipt($report), 202);
+    }
+
+    private function notifyReviewersOfIncomingDonations(DonationHandoverReport $report, array $items): void
+    {
+        if (! Schema::hasTable('transfer_notifications')) {
+            throw new \RuntimeException('The transfer_notifications table is required to notify reviewers about donations.');
+        }
+
+        $hasNavigationTarget = Schema::hasColumn('transfer_notifications', 'navigation_target');
+        $itemsByType = collect($items)->groupBy('donation_type');
+
+        foreach (['asset', 'supply'] as $donationType) {
+            $typeItems = $itemsByType->get($donationType, collect());
+            if ($typeItems->isEmpty()) {
+                continue;
+            }
+
+            $module = $donationType === 'asset' ? 'assets' : 'supplies';
+            $roles = $donationType === 'asset'
+                ? ['System Administrator', 'PPMO Staff', 'Property Custodian']
+                : ['System Administrator', 'PPMO Staff', 'Property Custodian', 'OIC'];
+            $recipients = User::query()
+                ->where('status', 'active')
+                ->whereIn('role', $roles)
+                ->get(['id', 'role']);
+
+            foreach ($recipients as $recipient) {
+                $notification = [
+                    'transfer_id' => null,
+                    'recipient_id' => $recipient->id,
+                    'recipient_role' => $recipient->role,
+                    'type' => $donationType . '_donation',
+                    'title' => 'New ' . $donationType . ' donation from Alumni',
+                    'message' => "Report [{$report->report_reference}] from Alumni has {$typeItems->count()} {$donationType} item(s) awaiting review.",
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ];
+
+                if ($hasNavigationTarget) {
+                    $notification['navigation_target'] = match ($recipient->role) {
+                        'System Administrator' => '/?page=' . $module,
+                        'PPMO Staff' => '/ppmo/' . $module,
+                        default => '/oic/' . $module,
+                    };
+                }
+
+                DB::table('transfer_notifications')->insert($notification);
+            }
+        }
     }
 
     public function reportStatus(Request $request, string $reportReference): JsonResponse
@@ -311,6 +388,97 @@ class DonationHandoverController
         ]);
     }
 
+    public function updatePendingItem(Request $request, DonationHandoverItem $item): JsonResponse
+    {
+        $user = $request->user();
+        $allowedRoles = $item->donation_type === 'asset'
+            ? ['System Administrator', 'PPMO Staff', 'Property Custodian']
+            : ['System Administrator', 'PPMO Staff', 'Property Custodian', 'OIC'];
+        abort_unless(in_array($user?->role, $allowedRoles, true), 403, 'Your role cannot edit this donation type.');
+
+        $assetConditions = ['good', 'needs_repair', 'damaged', 'under_inspection', 'unserviceable'];
+        $validated = $request->validate([
+            'item_name' => ['required', 'string', 'max:180'],
+            'quantity' => ['required', 'integer', 'min:1'],
+            'item_data' => ['required', 'array:brand,model,serial_number,description,category,condition,unit,unit_of_measurement,unit_price,minimum_stock,expiration_date,estimated_value,donor_name'],
+            'item_data.brand' => ['nullable', 'string', 'max:120'],
+            'item_data.model' => ['nullable', 'string', 'max:120'],
+            'item_data.serial_number' => ['nullable', 'string', 'max:120'],
+            'item_data.description' => ['nullable', 'string', 'max:4000'],
+            'item_data.category' => ['nullable', 'string', 'max:100'],
+            'item_data.condition' => [
+                'nullable',
+                $item->donation_type === 'asset' ? Rule::in($assetConditions) : 'string',
+                'max:80',
+            ],
+            'item_data.unit' => ['nullable', 'string', 'max:40'],
+            'item_data.unit_of_measurement' => ['nullable', 'string', 'max:40'],
+            'item_data.unit_price' => ['nullable', 'numeric', 'min:0'],
+            'item_data.minimum_stock' => ['nullable', 'integer', 'min:0'],
+            'item_data.expiration_date' => ['nullable', 'date'],
+            'item_data.estimated_value' => ['nullable', 'numeric', 'min:0'],
+            'item_data.donor_name' => ['nullable', 'string', 'max:150'],
+        ]);
+
+        $itemData = $validated['item_data'];
+        $unit = trim((string) ($itemData['unit'] ?? ''));
+        $legacyUnit = trim((string) ($itemData['unit_of_measurement'] ?? ''));
+        if ($unit !== '' && $legacyUnit !== '' && strcasecmp($unit, $legacyUnit) !== 0) {
+            throw ValidationException::withMessages([
+                'item_data.unit' => ['The unit and unit_of_measurement values must match.'],
+            ]);
+        }
+        if ($unit === '' && $legacyUnit !== '') {
+            $itemData['unit'] = $legacyUnit;
+        }
+        unset($itemData['unit_of_measurement']);
+        if ($item->donation_type === 'supply' && trim((string) ($itemData['unit'] ?? '')) === '') {
+            throw ValidationException::withMessages([
+                'item_data.unit' => ['A unit of measurement is required for supply donations.'],
+            ]);
+        }
+
+        $updatedItem = DB::transaction(function () use ($item, $validated, $itemData, $user, $request) {
+            $lockedItem = DonationHandoverItem::query()->lockForUpdate()->findOrFail($item->id);
+            abort_unless($lockedItem->status === 'pending_review', 409, 'Only pending donations can be edited.');
+
+            $before = [
+                'item_name' => $lockedItem->item_name,
+                'quantity' => $lockedItem->quantity,
+                'item_data' => $lockedItem->item_data ?? [],
+            ];
+            $lockedItem->update([
+                'item_name' => trim($validated['item_name']),
+                'quantity' => $validated['quantity'],
+                'item_data' => $itemData,
+            ]);
+
+            DB::table('activity_logs')->insert([
+                'action' => 'donation_item_edited_before_review',
+                'payload' => json_encode([
+                    'action' => 'donation_item_edited_before_review',
+                    'report_reference' => $lockedItem->report->report_reference,
+                    'source_item_reference' => $lockedItem->source_item_reference,
+                    'before' => $before,
+                    'after' => [
+                        'item_name' => $lockedItem->item_name,
+                        'quantity' => $lockedItem->quantity,
+                        'item_data' => $lockedItem->item_data,
+                    ],
+                    'user' => $user?->email ?? 'system',
+                    'ip' => $request->ip(),
+                ]),
+                'status' => 'active',
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+
+            return $lockedItem->fresh(['asset', 'supply', 'report']);
+        });
+
+        return response()->json(['data' => $updatedItem]);
+    }
+
     private function integrationAuthResponse(Request $request): ?JsonResponse
     {
         $expected = (string) config('services.donations.integration_token');
@@ -422,7 +590,7 @@ class DonationHandoverController
         $supply = Supply::create([
             'sku' => $this->generateSupplySku(),
             'name' => $item->item_name,
-            'unit' => $data['unit'],
+            'unit' => trim((string) ($data['unit'] ?? $data['unit_of_measurement'] ?? '')) ?: 'pieces',
             'category' => $data['category'] ?? null,
             'description' => $data['description'] ?? null,
             'stock' => $item->quantity,

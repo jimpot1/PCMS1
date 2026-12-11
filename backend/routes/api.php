@@ -13,6 +13,7 @@ use App\Http\Controllers\GatePassController;
 use App\Http\Controllers\MaintenanceController;
 use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\OcrController;
+use App\Http\Controllers\OsasSupplyIncidentController;
 use App\Http\Controllers\PurchaseRequestController;
 use App\Http\Controllers\ReceivingWorkflowController;
 use App\Http\Controllers\ReportController;
@@ -30,6 +31,8 @@ Route::post('/integrations/campaign-handover', [DonationHandoverController::clas
 Route::get('/integrations/campaign-handover/{reportReference}', [DonationHandoverController::class, 'reportStatus'])
     ->where('reportReference', '[A-Za-z0-9._-]+')
     ->middleware('throttle:60,1');
+Route::post('/integrations/osas/supply-incidents', [OsasSupplyIncidentController::class, 'receive'])
+    ->middleware('throttle:30,1');
 
 Route::middleware(['web', 'auth:sanctum', 'active.account', 'delete.admin'])->group(function () {
     Route::get('/dashboard', DashboardController::class);
@@ -45,6 +48,16 @@ Route::middleware(['web', 'auth:sanctum', 'active.account', 'delete.admin'])->gr
         ->middleware('role:System Administrator,PPMO Staff,Property Custodian,OIC');
     Route::patch('/donation-handover-items/{item}/reject', [DonationHandoverController::class, 'reject'])
         ->middleware('role:System Administrator,PPMO Staff,Property Custodian,OIC');
+    Route::patch('/donation-handover-items/{item}/details', [DonationHandoverController::class, 'updatePendingItem'])
+        ->middleware('role:System Administrator,PPMO Staff,Property Custodian,OIC');
+    Route::middleware('role:System Administrator,PPMO Staff,Property Custodian,OIC')
+        ->prefix('osas/supply-incidents')
+        ->group(function () {
+            Route::get('/reference-data', [OsasSupplyIncidentController::class, 'referenceData']);
+            Route::get('/', [OsasSupplyIncidentController::class, 'index']);
+            Route::patch('/items/{item}/approve', [OsasSupplyIncidentController::class, 'approve']);
+            Route::patch('/items/{item}/reject', [OsasSupplyIncidentController::class, 'reject']);
+        });
     Route::get('/activity-logs', [ActivityLogController::class, 'index']);
 
     Route::middleware('role:Requester')->prefix('requester')->group(function () {

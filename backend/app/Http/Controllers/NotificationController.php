@@ -59,18 +59,18 @@ class NotificationController
         ) {
             $now = now();
             DonationHandoverItem::query()
-                ->where('status', 'pending_review')
+                ->whereIn('status', ['pending_review', 'accepted', 'rejected'])
                 ->when($user?->role === 'OIC', fn ($query) => $query->where('donation_type', 'supply'))
-                ->orderBy('id')
-                ->get(['id'])
-                ->each(function (DonationHandoverItem $item) use ($user, $now) {
-                    DB::table('donation_handover_item_reads')->insertOrIgnore([
+                ->chunkById(100, function ($items) use ($user, $now) {
+                    $reads = $items->map(fn (DonationHandoverItem $item) => [
                         'donation_handover_item_id' => $item->id,
                         'user_id' => $user->id,
                         'read_at' => $now,
                         'created_at' => $now,
                         'updated_at' => $now,
-                    ]);
+                    ])->all();
+
+                    DB::table('donation_handover_item_reads')->insertOrIgnore($reads);
                 });
         }
 
@@ -255,48 +255,52 @@ class NotificationController
             return $notifications;
         }
 
-        DB::table('anomaly_alerts')
+        $openAnomalies = DB::table('anomaly_alerts')
             ->where('status', 'open')
             ->orderByDesc('created_at')
             ->limit(10)
-            ->get()
-            ->each(function ($anomaly) use (&$notifications, $user) {
-                $alreadyNotified = Schema::hasColumn('transfer_notifications', 'anomaly_alert_id')
-                    && DB::table('transfer_notifications')
-                        ->where('anomaly_alert_id', $anomaly->id)
-                        ->where('recipient_id', $user?->id)
-                        ->exists();
+            ->get();
+        $anomalyIds = $openAnomalies->pluck('id');
+        $alreadyNotifiedAnomalyIds = Schema::hasColumn('transfer_notifications', 'anomaly_alert_id')
+            ? DB::table('transfer_notifications')
+                ->whereIn('anomaly_alert_id', $anomalyIds)
+                ->where('recipient_id', $user?->id)
+                ->pluck('anomaly_alert_id')
+                ->map(fn ($id) => (int) $id)
+                ->flip()
+            : collect();
 
-                if ($alreadyNotified) {
-                    return;
-                }
+        $openAnomalies->each(function ($anomaly) use (&$notifications, $user, $alreadyNotifiedAnomalyIds) {
+            if ($alreadyNotifiedAnomalyIds->has((int) $anomaly->id)) {
+                return;
+            }
 
-                $title = match ($anomaly->source_type) {
-                    'low_stock' => 'Low Stock Anomaly',
-                    'requester_frequency_anomaly' => 'Requester Frequency Alert',
-                    'quantity_anomaly' => 'AI Anomaly Alert',
-                    'untracked_transfer' => 'Untracked Transfer Alert',
-                    'repeat_repair' => 'Repeat Repair Alert',
-                    default => 'Inventory Anomaly Alert',
-                };
-                $monitoringUrl = $user?->role === 'System Administrator'
-                    ? '/?anomaly=' . $anomaly->id
-                    : '/ppmo/monitoring?anomaly=' . $anomaly->id;
+            $title = match ($anomaly->source_type) {
+                'low_stock' => 'Low Stock Anomaly',
+                'requester_frequency_anomaly' => 'Requester Frequency Alert',
+                'quantity_anomaly' => 'AI Anomaly Alert',
+                'untracked_transfer' => 'Untracked Transfer Alert',
+                'repeat_repair' => 'Repeat Repair Alert',
+                default => 'Inventory Anomaly Alert',
+            };
+            $monitoringUrl = $user?->role === 'System Administrator'
+                ? '/?anomaly=' . $anomaly->id
+                : '/ppmo/monitoring?anomaly=' . $anomaly->id;
 
-                $notifications->push([
-                    'id' => "global-anomaly-{$anomaly->id}",
-                    'source' => 'global',
-                    'type' => 'anomaly',
-                    'title' => $title,
-                    'message' => $anomaly->reason ?: ($anomaly->recommended_action ?: 'An inventory anomaly requires review.'),
-                    'anomaly_id' => $anomaly->id,
-                    'url' => $monitoringUrl,
-                    'time' => $this->formatTime($anomaly->created_at),
-                    'created_at' => $this->formatTime($anomaly->created_at),
-                    'urgent' => in_array($anomaly->priority, ['high', 'critical'], true),
-                    'read' => false,
-                ]);
-            });
+            $notifications->push([
+                'id' => "global-anomaly-{$anomaly->id}",
+                'source' => 'global',
+                'type' => 'anomaly',
+                'title' => $title,
+                'message' => $anomaly->reason ?: ($anomaly->recommended_action ?: 'An inventory anomaly requires review.'),
+                'anomaly_id' => $anomaly->id,
+                'url' => $monitoringUrl,
+                'time' => $this->formatTime($anomaly->created_at),
+                'created_at' => $this->formatTime($anomaly->created_at),
+                'urgent' => in_array($anomaly->priority, ['high', 'critical'], true),
+                'read' => false,
+            ]);
+        });
 
         MaintenanceRecord::where('status', 'scheduled')
             ->whereBetween('scheduled_at', [now(), now()->addDays(7)])
@@ -404,38 +408,82 @@ class NotificationController
         }
 
         $items = DonationHandoverItem::query()
-            ->where('status', 'pending_review')
+            ->whereIn('status', ['pending_review', 'accepted', 'rejected'])
             ->when($user?->role === 'OIC', fn ($query) => $query->where('donation_type', 'supply'))
             ->with('report:id,report_reference,campaign_name')
-            ->orderBy('created_at')
+            ->orderByDesc('reviewed_at')
+            ->orderByDesc('created_at')
             ->limit(20)
             ->get();
-        $readIds = DB::table('donation_handover_item_reads')
-            ->where('user_id', $user->id)
-            ->whereIn('donation_handover_item_id', $items->pluck('id'))
-            ->pluck('donation_handover_item_id')
-            ->map(fn ($id) => (int) $id)
-            ->all();
+        $readIds = Schema::hasTable('donation_handover_item_reads')
+            ? DB::table('donation_handover_item_reads')
+                ->where('user_id', $user->id)
+                ->whereIn('donation_handover_item_id', $items->pluck('id'))
+                ->pluck('donation_handover_item_id')
+                ->map(fn ($id) => (int) $id)
+                ->all()
+            : [];
+        $notifiedItemIds = [];
 
-        return $items->map(function (DonationHandoverItem $item) use ($user, $readIds) {
-            $type = $item->donation_type === 'asset' ? 'asset_donation' : 'supply_donation';
+        if (Schema::hasTable('transfer_notifications') && $items->isNotEmpty()) {
+            $existingNotices = DB::table('transfer_notifications')
+                ->where('recipient_id', $user->id)
+                ->where(function ($query) use ($items) {
+                    foreach ($items as $index => $item) {
+                        $method = $index === 0 ? 'where' : 'orWhere';
+                        $query->{$method}(function ($noticeQuery) use ($item) {
+                            $noticeQuery
+                                ->where('type', $item->donation_type . '_donation')
+                                ->where('message', 'like', "Report [{$item->report->report_reference}]%");
+                        });
+                    }
+                })
+                ->get(['type', 'message']);
 
-            return [
-                'id' => $item->id,
-                'source' => 'donation',
-                'type' => $type,
-                'title' => $item->donation_type === 'asset'
-                    ? 'Asset donation awaiting verification'
-                    : 'Supply donation awaiting verification',
-                'message' => "{$item->item_name} ({$item->quantity}) from {$item->report->campaign_name} is pending custodian review.",
-                'donation_item_id' => $item->id,
-                'url' => $this->notificationUrl((object) ['type' => $type], $user),
-                'time' => $this->formatTime($item->created_at),
-                'created_at' => $this->formatTime($item->created_at),
-                'urgent' => true,
-                'read' => in_array($item->id, $readIds, true),
-            ];
-        });
+            foreach ($items as $item) {
+                $type = $item->donation_type . '_donation';
+                $prefix = "Report [{$item->report->report_reference}]";
+                foreach ($existingNotices as $notice) {
+                    if ($notice->type === $type && str_starts_with((string) $notice->message, $prefix)) {
+                        $notifiedItemIds[$item->id] = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        return $items
+            ->reject(fn (DonationHandoverItem $item) => isset($notifiedItemIds[$item->id]))
+            ->map(function (DonationHandoverItem $item) use ($user, $readIds) {
+                $type = $item->donation_type === 'asset' ? 'asset_donation' : 'supply_donation';
+                $itemType = $item->donation_type === 'asset' ? 'asset' : 'supply';
+                $title = match ($item->status) {
+                    'accepted' => "Alumni {$itemType} donation approved",
+                    'rejected' => "Alumni {$itemType} donation rejected",
+                    default => "New Alumni {$itemType} donation awaiting review",
+                };
+                $message = match ($item->status) {
+                    'accepted' => "{$item->item_name} ({$item->quantity}) from {$item->report->campaign_name} was approved and added to PCMS.",
+                    'rejected' => "{$item->item_name} ({$item->quantity}) from {$item->report->campaign_name} was rejected."
+                        . ($item->review_notes ? " Reason: {$item->review_notes}" : ''),
+                    default => "{$item->item_name} ({$item->quantity}) from {$item->report->campaign_name} is pending custodian review.",
+                };
+                $time = $this->formatTime($item->reviewed_at ?? $item->created_at);
+
+                return [
+                    'id' => $item->id,
+                    'source' => 'donation',
+                    'type' => $type,
+                    'title' => $title,
+                    'message' => $message,
+                    'donation_item_id' => $item->id,
+                    'url' => $this->notificationUrl((object) ['type' => $type], $user),
+                    'time' => $time,
+                    'created_at' => $time,
+                    'urgent' => $item->status === 'pending_review',
+                    'read' => in_array($item->id, $readIds, true),
+                ];
+            });
     }
 
     protected function formatTime($value): ?string

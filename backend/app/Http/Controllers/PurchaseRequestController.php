@@ -16,6 +16,7 @@ use App\Support\DatabaseSearch;
 use App\Http\Controllers\SystemSettingController;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -27,6 +28,7 @@ class PurchaseRequestController extends Controller
 {
     private const PURCHASE_STAGES = ['employee', 'department_head', 'recommending_approver', 'president', 'property_custodian', 'released'];
     private const INVENTORY_REQUEST_STAGES = ['employee', 'department_head', 'recommending_approver', 'property_custodian', 'ppmo_staff', 'released'];
+    protected array $workflowStageUserCache = [];
 
     public function __construct()
     {
@@ -79,9 +81,22 @@ class PurchaseRequestController extends Controller
             ->orderBy('created_at', 'desc')
             ->paginate($request->integer('per_page', 15));
 
-        $requests->getCollection()->transform(function (PurchaseRequest $purchaseRequest) use ($request) {
+        $collection = $requests->getCollection();
+        $performerIds = $collection
+            ->flatMap(fn (PurchaseRequest $purchaseRequest) => collect($purchaseRequest->timeline ?? [])->pluck('performed_by'))
+            ->filter()
+            ->unique()
+            ->values();
+        $performers = $performerIds->isEmpty()
+            ? collect()
+            : User::query()
+                ->whereIn('id', $performerIds)
+                ->get(['id', 'first_name', 'last_name', 'full_name', 'email'])
+                ->keyBy('id');
+
+        $collection->transform(function (PurchaseRequest $purchaseRequest) use ($request, $performers) {
             $purchaseRequest->setAttribute('workflow', $this->workflowSummary($purchaseRequest));
-            return $this->responsePurchaseRequest($purchaseRequest, $request);
+            return $this->responsePurchaseRequest($purchaseRequest, $request, $performers);
         });
 
         return response()->json($requests);
@@ -90,6 +105,7 @@ class PurchaseRequestController extends Controller
     public function supplyQueue(Request $request): JsonResponse
     {
         $searchOperator = DatabaseSearch::likeOperator();
+        $perPage = max(1, min(200, $request->integer('per_page', 200)));
         $requests = PurchaseRequest::query()
             ->with('department', 'requester')
             ->whereIn('status', ['pending', 'approved', 'partially_released', 'released', 'completed', 'rejected', 'cancelled'])
@@ -117,6 +133,7 @@ class PurchaseRequestController extends Controller
             })
             ->when($request->filled('department_id'), fn ($query) => $query->where('department_id', $request->integer('department_id')))
             ->orderByDesc('created_at')
+            ->limit($perPage)
             ->get();
 
         $supplyIds = $requests->flatMap(fn (PurchaseRequest $purchaseRequest) => collect($purchaseRequest->line_items ?? [])
@@ -125,12 +142,43 @@ class PurchaseRequestController extends Controller
             ->filter()
             ->unique()
             ->values();
+        $requestNumbers = $requests->pluck('request_number')->filter()->unique()->values();
         $supplies = Supply::query()->whereIn('id', $supplyIds)->get()->keyBy('id');
+        $releasedQuantityByRequestSupply = [];
 
-        $rows = $requests->flatMap(function (PurchaseRequest $purchaseRequest) use ($supplies) {
+        if ($supplyIds->isNotEmpty() && $requestNumbers->isNotEmpty()) {
+            $releasedMovements = StockMovement::query()
+                ->whereIn('supply_id', $supplyIds)
+                ->where('movement_type', 'out')
+                ->where(function ($query) use ($requestNumbers) {
+                    foreach ($requestNumbers as $index => $requestNumber) {
+                        $method = $index === 0 ? 'where' : 'orWhere';
+                        $query->{$method}('notes', 'like', "%Released through {$requestNumber}%");
+                    }
+                })
+                ->get(['supply_id', 'quantity', 'notes']);
+
+            foreach ($releasedMovements as $movement) {
+                foreach ($requestNumbers as $requestNumber) {
+                    $reference = "Released through {$requestNumber}";
+                    $referencePosition = strpos((string) $movement->notes, $reference);
+                    $nextCharacter = $referencePosition === false
+                        ? null
+                        : substr((string) $movement->notes, $referencePosition + strlen($reference), 1);
+
+                    if ($referencePosition !== false && ($nextCharacter === '' || $nextCharacter === null || ! ctype_alnum($nextCharacter))) {
+                        $key = "{$requestNumber}:{$movement->supply_id}";
+                        $releasedQuantityByRequestSupply[$key] = ($releasedQuantityByRequestSupply[$key] ?? 0)
+                            + (int) $movement->quantity;
+                    }
+                }
+            }
+        }
+
+        $rows = $requests->flatMap(function (PurchaseRequest $purchaseRequest) use ($supplies, $releasedQuantityByRequestSupply) {
             return collect($purchaseRequest->line_items ?? [])
                 ->filter(fn ($lineItem) => ($lineItem['source_type'] ?? $lineItem['type'] ?? null) === 'supply')
-                ->map(function (array $lineItem) use ($purchaseRequest, $supplies) {
+                ->map(function (array $lineItem) use ($purchaseRequest, $supplies, $releasedQuantityByRequestSupply) {
                     $supply = $supplies->get((int) ($lineItem['source_id'] ?? 0));
                     if (! $supply) {
                         return null;
@@ -139,11 +187,7 @@ class PurchaseRequestController extends Controller
                     $requestedQuantity = (int) ($lineItem['qty'] ?? $lineItem['quantity'] ?? 0);
                     $approvedQuantity = (int) ($lineItem['approved_qty'] ?? $lineItem['approved_quantity'] ?? $requestedQuantity);
                     $storedReleasedQuantity = (int) ($lineItem['released_qty'] ?? 0);
-                    $movementReleasedQuantity = (int) StockMovement::query()
-                        ->where('supply_id', $supply->id)
-                        ->where('movement_type', 'out')
-                        ->where('notes', 'like', "%Released through {$purchaseRequest->request_number}%")
-                        ->sum('quantity');
+                    $movementReleasedQuantity = (int) ($releasedQuantityByRequestSupply["{$purchaseRequest->request_number}:{$supply->id}"] ?? 0);
                     $releasedQuantity = max($storedReleasedQuantity, $movementReleasedQuantity);
                     $remainingQuantity = max(0, $approvedQuantity - $releasedQuantity);
                     $status = match ($purchaseRequest->status) {
@@ -205,6 +249,7 @@ class PurchaseRequestController extends Controller
                     });
             })
             ->orderByDesc('created_at')
+            ->limit(max(1, min(200, $request->integer('per_page', 200))))
             ->get();
 
         $rows = $requests->map(function (PurchaseRequest $purchaseRequest) {
@@ -2052,16 +2097,25 @@ HTML;
         return "{$catalog['name']} is not currently requestable. Please choose another item or submit a purchase order.";
     }
 
-    protected function responsePurchaseRequest(PurchaseRequest $purchaseRequest, Request $request)
+    protected function responsePurchaseRequest(
+        PurchaseRequest $purchaseRequest,
+        Request $request,
+        ?Collection $performers = null
+    )
     {
         $timeline = collect($purchaseRequest->timeline ?? [])->values();
         $performerIds = $timeline->pluck('performed_by')->filter()->unique()->values();
-        $performers = $performerIds->isEmpty()
+        $performers ??= $performerIds->isEmpty()
             ? collect()
-            : User::query()->whereIn('id', $performerIds)->get()->keyBy('id');
+            : User::query()
+                ->whereIn('id', $performerIds)
+                ->get(['id', 'first_name', 'last_name', 'full_name', 'email'])
+                ->keyBy('id');
         $purchaseRequest->setAttribute('timeline', $timeline->map(function ($entry) use ($performers) {
-            if (! empty($entry['performed_by']) && isset($performers[$entry['performed_by']])) {
-                $performer = $performers[$entry['performed_by']];
+            $performer = ! empty($entry['performed_by'])
+                ? $performers->get($entry['performed_by'])
+                : null;
+            if ($performer) {
                 $entry['performed_by_name'] = $performer->full_name
                     ?: trim(($performer->first_name ?? '') . ' ' . ($performer->last_name ?? ''))
                     ?: $performer->email;
@@ -2668,14 +2722,22 @@ HTML;
 
     protected function getUserForStage(string $stage, PurchaseRequest $purchaseRequest): ?User
     {
-        return match ($stage) {
+        $cacheKey = $stage === 'department_head'
+            ? $stage . ':' . ($purchaseRequest->department_id ?? '') . ':' . ($purchaseRequest->department_name ?? '')
+            : $stage;
+
+        if (! array_key_exists($cacheKey, $this->workflowStageUserCache)) {
+            $this->workflowStageUserCache[$cacheKey] = match ($stage) {
             'department_head' => $this->getDepartmentHeadForRequest($purchaseRequest),
             'recommending_approver' => User::query()->where('role', 'Recommending Approver')->where('status', 'active')->first(),
             'president' => $this->getAuthorizedApproverForRequest($purchaseRequest),
             'property_custodian' => $this->getCustodianForRequest($purchaseRequest),
             'ppmo_staff' => User::query()->where('role', 'PPMO Staff')->where('status', 'active')->first(),
             default => null,
-        };
+            };
+        }
+
+        return $this->workflowStageUserCache[$cacheKey];
     }
 
     protected function getDepartmentHeadForRequest(PurchaseRequest $purchaseRequest): ?User

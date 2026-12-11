@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Asset;
 use App\Models\MaintenanceRecord;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
 class RepairFrequencyService
@@ -92,26 +93,55 @@ class RepairFrequencyService
      */
     public static function dueSoon(int $daysAhead = 14): array
     {
-        $assetIds = MaintenanceRecord::where('status', 'completed')
+        $repairHistory = MaintenanceRecord::query()
+            ->where('status', 'completed')
             ->whereNotNull('completed_at')
+            ->selectRaw('asset_id, COUNT(*) AS sample_size, MIN(completed_at) AS first_completed_at, MAX(completed_at) AS last_completed_at')
             ->groupBy('asset_id')
             ->havingRaw('COUNT(*) >= ?', [self::MIN_RECORDS_FOR_PREDICTION])
-            ->pluck('asset_id');
+            ->get();
 
         $predictions = [];
-        foreach ($assetIds as $assetId) {
-            $prediction = self::predictNextMaintenance($assetId);
-            if (! $prediction) {
-                continue;
-            }
-            if ($prediction['is_overdue'] || $prediction['days_until_due'] <= $daysAhead) {
-                $asset = Asset::find($assetId);
-                if ($asset) {
-                    $prediction['asset'] = $asset;
-                    $predictions[] = $prediction;
-                }
+        $now = now();
+        foreach ($repairHistory as $history) {
+            $sampleSize = (int) $history->sample_size;
+            $firstCompletedAt = Carbon::parse($history->first_completed_at);
+            $lastCompletedAt = Carbon::parse($history->last_completed_at);
+            $averageIntervalDays = (int) round(
+                abs($firstCompletedAt->diffInDays($lastCompletedAt)) / ($sampleSize - 1)
+            );
+            $predictedDate = $lastCompletedAt->copy()->addDays($averageIntervalDays);
+            $daysUntilDue = (int) round($now->diffInDays($predictedDate, false));
+
+            if ($predictedDate->isPast() || $daysUntilDue <= $daysAhead) {
+                $predictions[] = [
+                    'asset_id' => (int) $history->asset_id,
+                    'avg_interval_days' => $averageIntervalDays,
+                    'last_completed_at' => $lastCompletedAt,
+                    'predicted_date' => $predictedDate,
+                    'is_overdue' => $predictedDate->isPast(),
+                    'days_until_due' => $daysUntilDue,
+                    'sample_size' => $sampleSize,
+                ];
             }
         }
+
+        if ($predictions === []) {
+            return [];
+        }
+
+        $assets = Asset::query()
+            ->whereIn('id', collect($predictions)->pluck('asset_id')->unique())
+            ->get()
+            ->keyBy('id');
+        $predictions = collect($predictions)
+            ->filter(fn (array $prediction) => $assets->has($prediction['asset_id']))
+            ->map(function (array $prediction) use ($assets) {
+                $prediction['asset'] = $assets->get($prediction['asset_id']);
+
+                return $prediction;
+            })
+            ->all();
 
         usort($predictions, fn ($a, $b) => $a['predicted_date'] <=> $b['predicted_date']);
 

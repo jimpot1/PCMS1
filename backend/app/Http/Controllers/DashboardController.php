@@ -155,46 +155,105 @@ class DashboardController
 
     public function __invoke(Request $request): JsonResponse
     {
-        $pendingRequests = PurchaseRequest::where('status', 'pending')->count();
-        $pendingTransfers = AssetTransfer::where('status', 'pending')->count();
-        $pendingGatePasses = GatePass::where('status', 'pending')->count();
-        $pendingDamageReports = DamageReport::whereIn('status', ['submitted', 'in_progress'])->count();
-        $openAnomalies = DB::table('anomaly_alerts')->where('status', 'open')->count();
+        $now = now();
+        $monthStarts = collect(range(5, 0))
+            ->map(fn (int $monthsAgo) => $now->copy()->subMonths($monthsAgo)->startOfMonth())
+            ->values();
+        $monthRanges = $monthStarts
+            ->map(fn ($monthStart) => [$monthStart, $monthStart->copy()->endOfMonth()])
+            ->all();
+        [$monthlySelect, $monthlyBindings] = $this->monthlyCountSelect($monthRanges);
 
-        $nextAudit = PhysicalAudit::where('status', '!=', 'completed')
-            ->where('scheduled_at', '>=', now())
-            ->orderBy('scheduled_at')
+        $workflowCounts = DB::query()
+            ->selectSub(
+                PurchaseRequest::query()->where('status', 'pending')->selectRaw('COUNT(*)'),
+                'pending_requests'
+            )
+            ->selectSub(
+                AssetTransfer::query()->where('status', 'pending')->selectRaw('COUNT(*)'),
+                'pending_transfers'
+            )
+            ->selectSub(
+                GatePass::query()->where('status', 'pending')->selectRaw('COUNT(*)'),
+                'pending_gate_passes'
+            )
+            ->selectSub(
+                AssetAssignment::query()
+                    ->where('created_at', '>=', $now->copy()->startOfMonth())
+                    ->selectRaw('COUNT(*)'),
+                'assigned_this_month'
+            )
             ->first();
 
-        return response()->json([
-            'metrics' => [
-                'total_assets' => Asset::count(),
-                'total_assets_this_month' => Asset::where('created_at', '>=', now()->startOfMonth())->count(),
-                'available_assets' => Asset::where('status', 'available')->count(),
-                'assigned_assets' => Asset::where('status', 'assigned')->count(),
-                'assigned_this_month' => DB::table('asset_assignments')->where('created_at', '>=', now()->startOfMonth())->count(),
-                'damaged_assets' => Asset::where('condition', 'damaged')->count(),
-                'damaged_reports_pending' => $pendingDamageReports,
-                'under_maintenance' => Asset::where('status', 'maintenance')->count(),
-                'pending_requests' => $pendingRequests,
-                'pending_repairs' => $pendingDamageReports,
-                'pending_transfers' => $pendingTransfers,
-                'pending_approvals' => $pendingRequests + $pendingTransfers + $pendingGatePasses,
-                'upcoming_audits' => PhysicalAudit::where('status', '!=', 'completed')
-                    ->where('scheduled_at', '>=', now())
-                    ->count(),
-                'next_audit_area' => $nextAudit->area ?? null,
-                'inventory_alerts' => $openAnomalies,
-            ],
-            'status_breakdown' => $this->statusBreakdown(),
-            'monthly_analytics' => $this->monthlyAnalytics(),
-            'recent_activities' => $this->recentActivities($request->user()->role),
-            'anomaly_preview' => $this->anomalyPreview(),
-        ]);
-    }
+        $assetRows = Asset::query()
+            ->select(['status', 'condition'])
+            ->selectRaw(
+                'COUNT(*) AS total, SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) AS created_this_month, '.$monthlySelect,
+                [$now->copy()->startOfMonth(), ...$monthlyBindings]
+            )
+            ->groupBy('status', 'condition')
+            ->get();
 
-    protected function statusBreakdown(): array
-    {
+        $assetMetrics = [
+            'total_assets' => 0,
+            'total_assets_this_month' => 0,
+            'available_assets' => 0,
+            'assigned_assets' => 0,
+            'damaged_assets' => 0,
+            'under_maintenance' => 0,
+        ];
+        $statusCounts = [];
+        $monthlyAssetCounts = array_fill(0, count($monthRanges), 0);
+
+        foreach ($assetRows as $row) {
+            $status = (string) $row->status;
+            $total = (int) $row->total;
+            $assetMetrics['total_assets'] += $total;
+            $assetMetrics['total_assets_this_month'] += (int) $row->created_this_month;
+            $statusCounts[$status] = ($statusCounts[$status] ?? 0) + $total;
+
+            if ($status === 'available') {
+                $assetMetrics['available_assets'] += $total;
+            }
+            if ($status === 'assigned') {
+                $assetMetrics['assigned_assets'] += $total;
+            }
+            if ($status === 'maintenance') {
+                $assetMetrics['under_maintenance'] += $total;
+            }
+            if ($row->condition === 'damaged') {
+                $assetMetrics['damaged_assets'] += $total;
+            }
+
+            foreach ($monthlyAssetCounts as $index => $count) {
+                $monthlyAssetCounts[$index] += (int) $row->{'month_'.$index};
+            }
+        }
+
+        $damageStats = DamageReport::query()
+            ->selectRaw(
+                'SUM(CASE WHEN status IN (?, ?) THEN 1 ELSE 0 END) AS pending_damage_reports, '.$monthlySelect,
+                ['submitted', 'in_progress', ...$monthlyBindings]
+            )
+            ->first();
+        $maintenanceStats = MaintenanceRecord::query()
+            ->selectRaw($monthlySelect, $monthlyBindings)
+            ->first();
+        $anomalyStats = DB::table('anomaly_alerts')
+            ->selectRaw(
+                'SUM(CASE WHEN status = ? THEN 1 ELSE 0 END) AS inventory_alerts, '.$monthlySelect,
+                ['open', ...$monthlyBindings]
+            )
+            ->first();
+
+        $upcomingAudit = PhysicalAudit::query()
+            ->where('status', '!=', 'completed')
+            ->where('scheduled_at', '>=', $now)
+            ->orderBy('scheduled_at')
+            ->select(['area', 'scheduled_at'])
+            ->selectRaw('COUNT(*) OVER () AS upcoming_audits')
+            ->first();
+
         $colors = [
             'assigned' => '#2563EB',
             'available' => '#10B981',
@@ -204,36 +263,60 @@ class DashboardController
             'transferred' => '#0EA5E9',
             'disposed' => '#6B7280',
         ];
-
-        return Asset::selectRaw('status, count(*) as value')
-            ->groupBy('status')
-            ->get()
-            ->map(fn ($row) => [
-                'name' => ucfirst($row->status),
-                'value' => (int) $row->value,
-                'color' => $colors[$row->status] ?? '#94A3B8',
+        $statusBreakdown = collect($statusCounts)
+            ->map(fn (int $count, string $status) => [
+                'name' => ucfirst($status),
+                'value' => $count,
+                'color' => $colors[$status] ?? '#94A3B8',
             ])
             ->values()
             ->all();
-    }
-
-    protected function monthlyAnalytics(): array
-    {
-        return collect(range(5, 0))
-            ->map(function ($monthsAgo) {
-                $start = now()->subMonths($monthsAgo)->startOfMonth();
-                $end = $start->copy()->endOfMonth();
-
+        $monthlyAnalytics = $monthStarts
+            ->map(function ($monthStart, int $index) use ($monthlyAssetCounts, $maintenanceStats, $damageStats, $anomalyStats) {
                 return [
-                    'month' => $start->format('M'),
-                    'assets' => Asset::whereBetween('created_at', [$start, $end])->count(),
-                    'repairs' => MaintenanceRecord::whereBetween('created_at', [$start, $end])->count()
-                        + DamageReport::whereBetween('created_at', [$start, $end])->count(),
-                    'anomalies' => DB::table('anomaly_alerts')->whereBetween('created_at', [$start, $end])->count(),
+                    'month' => $monthStart->format('M'),
+                    'assets' => $monthlyAssetCounts[$index],
+                    'repairs' => (int) ($maintenanceStats->{'month_'.$index} ?? 0)
+                        + (int) ($damageStats->{'month_'.$index} ?? 0),
+                    'anomalies' => (int) ($anomalyStats->{'month_'.$index} ?? 0),
                 ];
             })
-            ->values()
             ->all();
+
+        return response()->json([
+            'metrics' => [
+                ...$assetMetrics,
+                'assigned_this_month' => (int) $workflowCounts->assigned_this_month,
+                'damaged_reports_pending' => (int) ($damageStats->pending_damage_reports ?? 0),
+                'pending_requests' => (int) $workflowCounts->pending_requests,
+                'pending_repairs' => (int) ($damageStats->pending_damage_reports ?? 0),
+                'pending_transfers' => (int) $workflowCounts->pending_transfers,
+                'pending_approvals' => (int) $workflowCounts->pending_requests
+                    + (int) $workflowCounts->pending_transfers
+                    + (int) $workflowCounts->pending_gate_passes,
+                'upcoming_audits' => (int) ($upcomingAudit->upcoming_audits ?? 0),
+                'next_audit_area' => $upcomingAudit->area ?? null,
+                'inventory_alerts' => (int) ($anomalyStats->inventory_alerts ?? 0),
+            ],
+            'status_breakdown' => $statusBreakdown,
+            'monthly_analytics' => $monthlyAnalytics,
+            'recent_activities' => $this->recentActivities($request->user()->role),
+            'anomaly_preview' => $this->anomalyPreview(),
+        ]);
+    }
+
+    protected function monthlyCountSelect(array $monthRanges): array
+    {
+        $columns = [];
+        $bindings = [];
+
+        foreach ($monthRanges as $index => [$start, $end]) {
+            $columns[] = "SUM(CASE WHEN created_at >= ? AND created_at <= ? THEN 1 ELSE 0 END) AS month_{$index}";
+            $bindings[] = $start;
+            $bindings[] = $end;
+        }
+
+        return [implode(', ', $columns), $bindings];
     }
 
     protected function recentActivities(string $viewerRole): array

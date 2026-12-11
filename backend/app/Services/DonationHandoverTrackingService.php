@@ -70,11 +70,28 @@ class DonationHandoverTrackingService
                     'Prefer' => 'resolution=merge-duplicates,return=representation',
                 ])
                 ->timeout(20)
-                ->retry(2, 250)
+                ->retry(2, 250, function ($exception) {
+                    return ! (
+                        $exception instanceof \Illuminate\Http\Client\RequestException
+                        && $exception->response->clientError()
+                    );
+                }, false)
                 ->post(rtrim($url, '/') . '/rest/v1/pcms_handover_tracking?on_conflict=report_reference', [$payload]);
 
             if (!$response->successful()) {
-                throw new RuntimeException('Alumni tracking Supabase returned HTTP ' . $response->status() . '.');
+                $errorPayload = $response->json();
+                $errorDetails = [];
+                if (is_array($errorPayload)) {
+                    if (!empty($errorPayload['code'])) {
+                        $errorDetails[] = 'code ' . $errorPayload['code'];
+                    }
+                    if (!empty($errorPayload['message'])) {
+                        $errorDetails[] = mb_substr((string)$errorPayload['message'], 0, 500);
+                    }
+                }
+
+                $detail = $errorDetails === [] ? '' : ' (' . implode(': ', $errorDetails) . ')';
+                throw new RuntimeException('Alumni tracking Supabase returned HTTP ' . $response->status() . $detail . '.');
             }
 
             $rows = $response->json();

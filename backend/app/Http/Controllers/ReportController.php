@@ -97,12 +97,13 @@ class ReportController extends Controller
             ];
             $month->addMonth();
         }
+        $assetStatusCounts = $assetStatuses->pluck('value', 'status');
 
         return response()->json([
             'metrics' => [
-                'total_assets' => (clone $assets)->count(),
-                'available_assets' => (clone $assets)->where('assets.status', 'available')->count(),
-                'assigned_assets' => (clone $assets)->where('assets.status', 'assigned')->count(),
+                'total_assets' => (int) $assetStatusCounts->sum(),
+                'available_assets' => (int) ($assetStatusCounts->get('available', 0)),
+                'assigned_assets' => (int) ($assetStatusCounts->get('assigned', 0)),
                 'pending_requests' => (clone $requests)->count(),
                 'inventory_alerts' => (clone $anomalies)->where('status', '!=', 'resolved')->count(),
             ],
@@ -125,23 +126,36 @@ class ReportController extends Controller
         )
             ->select('physical_audits.id', 'physical_audits.audit_number', 'physical_audits.area', 'physical_audits.scheduled_at', 'physical_audits.status', 'physical_audits.created_at', 'departments.name as department')
             ->get();
+        $auditIds = $audits->pluck('id');
+        $scanCounts = $auditIds->isEmpty()
+            ? collect()
+            : DB::table('audit_scans')
+                ->whereIn('audit_id', $auditIds)
+                ->select('audit_id')
+                ->selectRaw(
+                    'COUNT(*) AS total_scans, '
+                        . 'SUM(CASE WHEN result = ? THEN 1 ELSE 0 END) AS verified, '
+                        . 'SUM(CASE WHEN result = ? THEN 1 ELSE 0 END) AS missing, '
+                        . 'SUM(CASE WHEN result = ? THEN 1 ELSE 0 END) AS wrong_department',
+                    ['verified', 'missing', 'wrong_department']
+                )
+                ->groupBy('audit_id')
+                ->get()
+                ->keyBy('audit_id');
 
         $auditDetails = [];
         foreach ($audits as $audit) {
-            $scans = DB::table('audit_scans')
-                ->where('audit_id', $audit->id)
-                ->select('result')
-                ->get();
+            $scans = $scanCounts->get($audit->id);
 
             $auditDetails[] = [
                 'audit_number' => $audit->audit_number,
                 'area' => $audit->area,
                 'department' => $audit->department,
                 'status' => $audit->status,
-                'verified' => $scans->where('result', 'verified')->count(),
-                'missing' => $scans->where('result', 'missing')->count(),
-                'wrong_department' => $scans->where('result', 'wrong_department')->count(),
-                'total_scans' => $scans->count(),
+                'verified' => (int) ($scans->verified ?? 0),
+                'missing' => (int) ($scans->missing ?? 0),
+                'wrong_department' => (int) ($scans->wrong_department ?? 0),
+                'total_scans' => (int) ($scans->total_scans ?? 0),
                 'scheduled_at' => $audit->scheduled_at,
                 'created_at' => $audit->created_at,
             ];

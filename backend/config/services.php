@@ -26,4 +26,10 @@ return [
         'supabase_url' => env('ALUMNI_TRACKING_SUPABASE_URL'),
         'service_role_key' => env('ALUMNI_TRACKING_SUPABASE_SERVICE_ROLE_KEY'),
     ],
+
+    'osas_supply_incidents' => [
+        'intake_token' => env('OSAS_TO_PCMS_TOKEN'),
+        'callback_url' => env('OSAS_CALLBACK_URL'),
+        'callback_token' => env('OSAS_CALLBACK_TOKEN'),
+    ],
 ];

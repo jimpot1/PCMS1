@@ -53,6 +53,92 @@ class DonationHandoverTest extends TestCase
             ->assertUnauthorized();
     }
 
+    public function test_new_alumni_donations_create_reviewer_notifications_once(): void
+    {
+        config(['services.donations.integration_token' => 'test-integration-secret']);
+        $ppmoStaff = User::create([
+            'id' => (string) Str::uuid(),
+            'employee_id' => 'DONATION-NOTIFY-PPMO',
+            'full_name' => 'Donation Notification PPMO',
+            'email' => 'donation-notify-ppmo@example.com',
+            'password_hash' => Hash::make('SecretPass123!'),
+            'role' => 'PPMO Staff',
+            'status' => 'active',
+        ]);
+        User::create([
+            'id' => (string) Str::uuid(),
+            'employee_id' => 'DONATION-NOTIFY-OIC',
+            'full_name' => 'Donation Notification OIC',
+            'email' => 'donation-notify-oic@example.com',
+            'password_hash' => Hash::make('SecretPass123!'),
+            'role' => 'OIC',
+            'status' => 'active',
+        ]);
+        User::create([
+            'id' => (string) Str::uuid(),
+            'employee_id' => 'DONATION-NOTIFY-REQUESTER',
+            'full_name' => 'Donation Notification Requester',
+            'email' => 'donation-notify-requester@example.com',
+            'password_hash' => Hash::make('SecretPass123!'),
+            'role' => 'Requester',
+            'status' => 'active',
+        ]);
+
+        $payload = $this->campaignPayload();
+        $this->withToken('test-integration-secret')
+            ->postJson('/api/integrations/campaign-handover', $payload)
+            ->assertAccepted();
+
+        $this->assertDatabaseCount('transfer_notifications', 3);
+
+        $notifications = $this->actingAs($ppmoStaff, 'web')
+            ->getJson('/api/notifications')
+            ->assertOk()
+            ->assertJsonCount(2, 'data')
+            ->assertJsonFragment([
+                'source' => 'transfer',
+                'type' => 'asset_donation',
+                'title' => 'New asset donation from Alumni',
+                'url' => '/ppmo/assets',
+            ])
+            ->assertJsonFragment([
+                'source' => 'transfer',
+                'type' => 'supply_donation',
+                'title' => 'New supply donation from Alumni',
+                'url' => '/ppmo/supplies',
+            ]);
+
+        $notifications->assertJsonPath('unread_count', 2);
+        $this->withToken('test-integration-secret')
+            ->postJson('/api/integrations/campaign-handover', $payload)
+            ->assertOk();
+        $this->assertDatabaseCount('transfer_notifications', 3);
+    }
+
+    public function test_mark_all_read_records_donation_item_reads(): void
+    {
+        config(['services.donations.integration_token' => 'test-integration-secret']);
+        $reviewer = User::create([
+            'id' => (string) Str::uuid(),
+            'employee_id' => 'DONATION-READ-PPMO',
+            'full_name' => 'Donation Read PPMO',
+            'email' => 'donation-read-ppmo@example.com',
+            'password_hash' => Hash::make('SecretPass123!'),
+            'role' => 'PPMO Staff',
+            'status' => 'active',
+        ]);
+
+        $this->withToken('test-integration-secret')
+            ->postJson('/api/integrations/campaign-handover', $this->campaignPayload())
+            ->assertAccepted();
+
+        $this->actingAs($reviewer, 'web')
+            ->patchJson('/api/notifications/read-all')
+            ->assertOk();
+
+        $this->assertDatabaseCount('donation_handover_item_reads', 2);
+    }
+
     public function test_individual_item_donations_from_the_same_campaign_are_staged_separately(): void
     {
         config(['services.donations.integration_token' => 'test-integration-secret']);
@@ -234,6 +320,24 @@ class DonationHandoverTest extends TestCase
             ->assertJsonPath('status', 'completed')
             ->assertJsonPath('items.0.status', 'accepted');
 
+        $admin = User::create([
+            'id' => (string) Str::uuid(),
+            'employee_id' => 'DONATION-HISTORY-ADMIN',
+            'full_name' => 'Donation History Administrator',
+            'email' => 'donation-history-admin@example.com',
+            'password_hash' => Hash::make('SecretPass123!'),
+            'role' => 'System Administrator',
+            'status' => 'active',
+        ]);
+        $this->actingAs($admin, 'web')
+            ->getJson('/api/notifications')
+            ->assertOk()
+            ->assertJsonFragment([
+                'source' => 'donation',
+                'type' => 'supply_donation',
+                'title' => 'Alumni supply donation approved',
+            ]);
+
         $this->assertSame(1, Asset::count());
         $this->assertSame(1, Supply::count());
         $this->assertSame(1, StockMovement::count());
@@ -295,6 +399,126 @@ class DonationHandoverTest extends TestCase
         $this->assertDatabaseHas('donation_handover_reports', [
             'report_reference' => 'DON-2001',
             'tracking_sync_status' => 'sent',
+        ]);
+    }
+
+    public function test_tracking_permission_errors_are_saved_with_supabase_error_code(): void
+    {
+        config(['services.donations.integration_token' => 'test-integration-secret']);
+        config([
+            'services.donation_tracking.supabase_url' => 'https://alumni-project.supabase.co',
+            'services.donation_tracking.service_role_key' => 'test-alumni-service-role-key',
+        ]);
+        Http::fake([
+            'https://alumni-project.supabase.co/rest/v1/pcms_handover_tracking*' => Http::response([
+                'code' => '42501',
+                'message' => 'permission denied for table pcms_handover_tracking',
+            ], 403),
+        ]);
+
+        $payload = $this->campaignPayload();
+        $payload['submission_type'] = 'item_donation';
+        $payload['campaign_ended_at'] = null;
+        $payload['report_reference'] = 'DON-403';
+        $payload['items'] = [$payload['items'][0]];
+        $payload['items'][0]['source_item_reference'] = 'DON-403';
+        $this->withToken('test-integration-secret')
+            ->postJson('/api/integrations/campaign-handover', $payload)
+            ->assertAccepted();
+
+        $item = DonationHandoverItem::query()->firstOrFail();
+        $reviewer = User::create([
+            'id' => (string) Str::uuid(),
+            'employee_id' => 'DONATION-403-REVIEWER',
+            'full_name' => 'Donation Permission Reviewer',
+            'email' => 'donation-permission-reviewer@example.com',
+            'password_hash' => Hash::make('SecretPass123!'),
+            'role' => 'PPMO Staff',
+            'status' => 'active',
+        ]);
+
+        $this->actingAs($reviewer, 'web')
+            ->patchJson("/api/donation-handover-items/{$item->id}/reject", [
+                'review_notes' => 'Rejected for permission-error test.',
+            ])
+            ->assertOk()
+            ->assertJsonPath('tracking.status', 'failed');
+
+        $report = DonationHandoverReport::query()->firstOrFail();
+        $this->assertSame('failed', $report->tracking_sync_status);
+        $this->assertStringContainsString('42501', $report->tracking_sync_error);
+        $this->assertStringContainsString('permission denied for table', $report->tracking_sync_error);
+        Http::assertSentCount(1);
+    }
+
+    public function test_supply_donation_details_can_be_corrected_before_approval(): void
+    {
+        config(['services.donations.integration_token' => 'test-integration-secret']);
+
+        $payload = $this->campaignPayload();
+        $payload['submission_type'] = 'item_donation';
+        $payload['campaign_ended_at'] = null;
+        $payload['report_reference'] = 'donation-line-1002';
+        $payload['items'] = [$payload['items'][1]];
+        $payload['items'][0]['source_item_reference'] = 'donation-line-1002';
+        $payload['items'][0]['condition'] = 'New';
+        $payload['items'][0]['unit_of_measurement'] = 'ream';
+        unset($payload['items'][0]['unit']);
+
+        $this->withToken('test-integration-secret')
+            ->postJson('/api/integrations/campaign-handover', $payload)
+            ->assertAccepted();
+
+        $item = DonationHandoverItem::query()->firstOrFail();
+        $department = Department::create([
+            'code' => 'DON-EDIT',
+            'name' => 'Donation Edit Test',
+            'is_active' => true,
+        ]);
+        $reviewer = User::create([
+            'id' => (string) Str::uuid(),
+            'employee_id' => 'DONATION-EDIT-REVIEWER',
+            'full_name' => 'Donation Edit Reviewer',
+            'email' => 'donation-edit-reviewer@example.com',
+            'password_hash' => Hash::make('SecretPass123!'),
+            'role' => 'PPMO Staff',
+            'status' => 'active',
+        ]);
+
+        $this->actingAs($reviewer, 'web')
+            ->patchJson("/api/donation-handover-items/{$item->id}/details", [
+                'item_name' => 'First aid gauze',
+                'quantity' => 12,
+                'item_data' => [
+                    'category' => 'First Aid',
+                    'condition' => 'New',
+                    'description' => 'Corrected supply details',
+                    'unit' => 'packs',
+                    'unit_price' => 4.5,
+                    'minimum_stock' => 2,
+                    'expiration_date' => null,
+                    'donor_name' => null,
+                ],
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.item_name', 'First aid gauze')
+            ->assertJsonPath('data.quantity', 12)
+            ->assertJsonPath('data.item_data.unit', 'packs');
+
+        $this->patchJson("/api/donation-handover-items/{$item->id}/approve", [
+            'department_id' => $department->id,
+        ])->assertOk()
+            ->assertJsonPath('data.status', 'accepted');
+
+        $this->assertDatabaseHas('supplies', [
+            'name' => 'First aid gauze',
+            'department_id' => $department->id,
+            'stock' => 12,
+            'unit' => 'packs',
+            'unit_price' => 4.5,
+        ]);
+        $this->assertDatabaseHas('activity_logs', [
+            'action' => 'donation_item_edited_before_review',
         ]);
     }
 
