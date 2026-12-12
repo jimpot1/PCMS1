@@ -75,7 +75,7 @@ async function request(path, options = {}) {
       headers,
       credentials: "include",
     },
-    options.timeoutMs || 8000,
+    options.timeoutMs || 20000,
   ).catch((error) => {
     throw normalizeFetchError(error);
   }).then(async (response) => {
