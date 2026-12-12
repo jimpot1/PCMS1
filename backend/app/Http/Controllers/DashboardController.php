@@ -14,11 +14,18 @@ use App\Services\ActivityLogFormatter;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Cache;
 
 class DashboardController
 {
     public function ppmoMetrics(): JsonResponse
     {
+        $cacheKey = 'ppmo_metrics_dashboard:v2';
+        $cached = Cache::get($cacheKey);
+        if (is_array($cached)) {
+            return response()->json($cached);
+        }
+
         $today = now()->startOfDay();
         $returnWindowEnd = $today->copy()->addDays(7)->endOfDay();
         $activeAssignments = AssetAssignment::query()->where('status', 'active');
@@ -134,7 +141,7 @@ class DashboardController
             ])
             ->values();
 
-        return response()->json([
+        $payload = [
             'returns_due' => (clone $activeAssignments)
                 ->whereNotNull('due_date')
                 ->whereBetween('due_date', [$today->toDateString(), $returnWindowEnd->toDateString()])
@@ -150,7 +157,10 @@ class DashboardController
                 ->count(),
             'release_activity' => $releaseActivity,
             'recent_operations' => $recentOperations,
-        ]);
+        ];
+
+        Cache::put($cacheKey, $payload, 30);
+        return response()->json($payload);
     }
 
     public function __invoke(Request $request): JsonResponse

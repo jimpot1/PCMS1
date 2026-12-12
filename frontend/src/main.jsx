@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useEffect, useRef } from "react";
+import React, { Suspense, useMemo, useState, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { createPortal } from "react-dom";
 import {
@@ -61,38 +61,15 @@ import { exportElementToPdf } from "./utils/pdfExport.js";
 import DepartmentHeadLayout from "./components/DepartmentHeadLayout.jsx";
 import DepartmentHeadHeader from "./components/DepartmentHeadHeader.jsx";
 import UserNotificationsPage from "./components/UserNotificationsPage.jsx";
+import DonationReviewQueue from "./components/DonationReviewQueue.jsx";
 import PurchaseWorkflowMonitor from "./components/PurchaseWorkflowMonitor.jsx";
 import PurchaseRequestDetails from "./components/PurchaseRequestDetails.jsx";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
-import DeptDashboardPage from "./pages/DepartmentHead/Dashboard.jsx";
-import DeptPending from "./pages/DepartmentHead/PendingApprovals.jsx";
-import DeptQueue from "./pages/DepartmentHead/ApprovalQueue.jsx";
-import DeptHistory from "./pages/DepartmentHead/ApprovalHistory.jsx";
-import DeptAnalytics from "./pages/DepartmentHead/DepartmentAnalytics.jsx";
-import DeptNotifications from "./pages/DepartmentHead/Notifications.jsx";
 import StaffLayout from "./components/StaffLayout.jsx";
 import ProfilePage from "./pages/ProfilePage.jsx";
 import AccountSettings from "./pages/AccountSettings.jsx";
-import PPMODashboard from "./pages/PPMO/Dashboard.jsx";
-import ApprovedReleaseQueue from "./pages/PPMO/ApprovedReleaseQueue.jsx";
-import GatePassPreparation from "./pages/PPMO/GatePassPreparation.jsx";
-import ReleaseReceiptPreparation from "./pages/PPMO/ReleaseReceiptPreparation.jsx";
-import ReceiveDeliveries from "./pages/PPMO/ReceiveDeliveries.jsx";
-import WalkInRequest from "./pages/PPMO/WalkInRequest.jsx";
-import StockVerification from "./pages/PPMO/StockVerification.jsx";
-import PPMOFeaturePage from "./pages/PPMO/FeaturePage.jsx";
-import PurchaseOrderDocuments from "./pages/PPMO/PurchaseOrderDocuments.jsx";
 import PresidentLayout from "./components/PresidentLayout.jsx";
-import PresDashboard from "./pages/President/Dashboard.jsx";
-import PresPurchaseApprovals from "./pages/President/PurchaseApprovals.jsx";
-import PresHistory from "./pages/President/ApprovalHistory.jsx";
-import PresAnalytics from "./pages/President/Analytics.jsx";
-import PresNotifications from "./pages/President/Notifications.jsx";
 import OicLayout from "./components/OicLayout.jsx";
-import OicDashboard from "./pages/OIC/Dashboard.jsx";
-import OicApprovals from "./pages/OIC/Approvals.jsx";
-import OicReports from "./pages/OIC/Reports.jsx";
-import OicNotifications from "./pages/OIC/Notifications.jsx";
 import DepartmentHeadStatCard from "./components/DepartmentHeadStatCard.jsx";
 import ApprovalQueueTable from "./components/ApprovalQueueTable.jsx";
 import RequestReviewDrawer from "./components/RequestReviewDrawer.jsx";
@@ -102,16 +79,6 @@ import DepartmentAnalytics from "./components/DepartmentAnalytics.jsx";
 import RecentActivity from "./components/RecentActivity.jsx";
 import NotificationPanel from "./components/NotificationPanel.jsx";
 import RecommendingApproverLayout from "./components/RecommendingApproverLayout.jsx";
-import RecommendingApproverDashboard from "./pages/RecommendingApprover/Dashboard.jsx";
-import RecommendingApproverReviewQueue from "./pages/RecommendingApprover/ReviewQueuePage.jsx";
-import RecommendingApproverPlaceholder from "./pages/RecommendingApprover/PlaceholderPage.jsx";
-import PendingReviews from "./pages/RecommendingApprover/PendingReviews.jsx";
-import ConditionalApprovals from "./pages/RecommendingApprover/ConditionalApprovals.jsx";
-import InformationRequests from "./pages/RecommendingApprover/InformationRequests.jsx";
-import ReviewHistory from "./pages/RecommendingApprover/ReviewHistory.jsx";
-import ValidationAnomalies from "./pages/RecommendingApprover/ValidationAnomalies.jsx";
-import AuditTrail from "./pages/RecommendingApprover/AuditTrail.jsx";
-import ReviewRequest from "./pages/RecommendingApprover/ReviewRequest.jsx";
 import {
   Area,
   AreaChart,
@@ -158,7 +125,49 @@ import ThemeToggle from "./components/ThemeToggle.jsx";
 import SuccessModal from "./components/SuccessModal.jsx";
 import { applyAuthenticatedTheme, getSavedTheme } from "./services/theme.js";
 
-const IDLE_TIMEOUT_MS = 2 * 60 * 1000;
+const ForwardedClinicRequests = React.lazy(() => import("./components/ForwardedClinicRequests.jsx"));
+const OsasSupplyIncidentQueue = React.lazy(() => import("./components/OsasSupplyIncidentQueue.jsx"));
+
+const PPMODashboard = React.lazy(() => import("./pages/PPMO/Dashboard.jsx"));
+const ApprovedReleaseQueue = React.lazy(() => import("./pages/PPMO/ApprovedReleaseQueue.jsx"));
+const GatePassPreparation = React.lazy(() => import("./pages/PPMO/GatePassPreparation.jsx"));
+const ReleaseReceiptPreparation = React.lazy(() => import("./pages/PPMO/ReleaseReceiptPreparation.jsx"));
+const ReceiveDeliveries = React.lazy(() => import("./pages/PPMO/ReceiveDeliveries.jsx"));
+const WalkInRequest = React.lazy(() => import("./pages/PPMO/WalkInRequest.jsx"));
+const StockVerification = React.lazy(() => import("./pages/PPMO/StockVerification.jsx"));
+const PPMOFeaturePage = React.lazy(() => import("./pages/PPMO/FeaturePage.jsx"));
+const PurchaseOrderDocuments = React.lazy(() => import("./pages/PPMO/PurchaseOrderDocuments.jsx"));
+
+const DeptDashboardPage = React.lazy(() => import("./pages/DepartmentHead/Dashboard.jsx"));
+const DeptPending = React.lazy(() => import("./pages/DepartmentHead/PendingApprovals.jsx"));
+const DeptQueue = React.lazy(() => import("./pages/DepartmentHead/ApprovalQueue.jsx"));
+const DeptHistory = React.lazy(() => import("./pages/DepartmentHead/ApprovalHistory.jsx"));
+const DeptAnalytics = React.lazy(() => import("./pages/DepartmentHead/DepartmentAnalytics.jsx"));
+const DeptNotifications = React.lazy(() => import("./pages/DepartmentHead/Notifications.jsx"));
+
+const PresDashboard = React.lazy(() => import("./pages/President/Dashboard.jsx"));
+const PresPurchaseApprovals = React.lazy(() => import("./pages/President/PurchaseApprovals.jsx"));
+const PresHistory = React.lazy(() => import("./pages/President/ApprovalHistory.jsx"));
+const PresAnalytics = React.lazy(() => import("./pages/President/Analytics.jsx"));
+const PresNotifications = React.lazy(() => import("./pages/President/Notifications.jsx"));
+
+const RecommendingApproverDashboard = React.lazy(() => import("./pages/RecommendingApprover/Dashboard.jsx"));
+const RecommendingApproverReviewQueue = React.lazy(() => import("./pages/RecommendingApprover/ReviewQueuePage.jsx"));
+const RecommendingApproverPlaceholder = React.lazy(() => import("./pages/RecommendingApprover/PlaceholderPage.jsx"));
+const PendingReviews = React.lazy(() => import("./pages/RecommendingApprover/PendingReviews.jsx"));
+const ConditionalApprovals = React.lazy(() => import("./pages/RecommendingApprover/ConditionalApprovals.jsx"));
+const InformationRequests = React.lazy(() => import("./pages/RecommendingApprover/InformationRequests.jsx"));
+const ReviewHistory = React.lazy(() => import("./pages/RecommendingApprover/ReviewHistory.jsx"));
+const ValidationAnomalies = React.lazy(() => import("./pages/RecommendingApprover/ValidationAnomalies.jsx"));
+const AuditTrail = React.lazy(() => import("./pages/RecommendingApprover/AuditTrail.jsx"));
+const ReviewRequest = React.lazy(() => import("./pages/RecommendingApprover/ReviewRequest.jsx"));
+
+const OicDashboard = React.lazy(() => import("./pages/OIC/Dashboard.jsx"));
+const OicApprovals = React.lazy(() => import("./pages/OIC/Approvals.jsx"));
+const OicReports = React.lazy(() => import("./pages/OIC/Reports.jsx"));
+const OicNotifications = React.lazy(() => import("./pages/OIC/Notifications.jsx"));
+
+const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 const LAST_ACTIVITY_KEY = "pcms_last_activity";
 
 const sidebarSections = [
@@ -679,14 +688,27 @@ function App() {
     }
 
     async function initAuth() {
+      const cachedUser = getStoredUser();
+      if (cachedUser) {
+        setCurrentUser(cachedUser);
+        setIsAuthenticated(true);
+        setIsLoadingAuth(false);
+      }
+
       try {
         const session = await getCurrentSession();
         setIsAuthenticated(!!session);
         await loadUserProfile(session);
       } catch (error) {
-        setAuthError(error.message || 'Unable to verify your session.');
-        setIsAuthenticated(false);
-        setCurrentUser(null);
+        if (cachedUser) {
+          setAuthError(null);
+          setIsAuthenticated(true);
+          setCurrentUser(cachedUser);
+        } else {
+          setAuthError(null);
+          setIsAuthenticated(false);
+          setCurrentUser(null);
+        }
       } finally {
         setIsLoadingAuth(false);
       }
@@ -805,7 +827,7 @@ function App() {
       if (logoutStarted) return;
       logoutStarted = true;
 
-      setAuthError("You were logged out after 2 minutes of inactivity.");
+      setAuthError("You were logged out after 30 minutes of inactivity.");
       setIsAuthenticated(false);
       setCurrentUser(null);
       setActivePage("dashboard");
@@ -815,7 +837,7 @@ function App() {
         await signOut();
       } catch (error) {
         setAuthError(
-          `You were logged out after 2 minutes of inactivity. ${error.message || "The server session could not be cleared."}`,
+          `You were logged out after 30 minutes of inactivity. ${error.message || "The server session could not be cleared."}`,
         );
       }
     };
@@ -1281,8 +1303,9 @@ function App() {
         </div>
       )}
 
-      <BrowserRouter>
-        <Routes>
+      <Suspense fallback={<div className="auth-loading-card" role="status" aria-live="polite"><strong>Loading module</strong><small>Preparing this PCMS section…</small></div>}>
+        <BrowserRouter>
+          <Routes>
           {isPresident && (
             <Route
               path="/president/*"
@@ -1353,6 +1376,15 @@ function App() {
                 path="monitoring"
                 element={<MonitoringPage currentUser={currentUser} />}
               />
+              <Route
+                path="assets"
+                element={currentUser?.role === "Property Custodian"
+                  ? <AssetRegistry currentUser={currentUser} />
+                  : <Navigate to="dashboard" replace />}
+              />
+              <Route path="supplies" element={<SuppliesPage currentUser={currentUser} />} />
+              <Route path="osas-incidents" element={<OsasSupplyIncidentQueue />} />
+              <Route path="clinic-forwards" element={<ForwardedClinicRequests />} />
               <Route path="audit" element={<AuditPage currentUser={currentUser} />} />
               <Route
                 path="notifications"
@@ -1388,6 +1420,7 @@ function App() {
               <Route path="transfers" element={<TransferPage />} />
               <Route path="returns" element={<AssetReturnPage />} />
               <Route path="supplies" element={<SuppliesPage currentUser={currentUser} />} />
+              <Route path="clinic-forwards" element={<ForwardedClinicRequests />} />
               <Route
                 path="departments"
                 element={<DepartmentsPage currentUser={currentUser} />}
@@ -1637,6 +1670,7 @@ function App() {
           />
         </Routes>
       </BrowserRouter>
+      </Suspense>
     </>
   );
 }
@@ -3412,7 +3446,6 @@ function AssetRegistry({ currentUser }) {
   const canManageAssets = hasPermission(currentUser?.role, "canManageAssets");
   const canDeleteRecords = currentUser?.role === ROLES.SYSTEM_ADMIN;
   const [registerValues, setRegisterValues] = useState({
-    property_number: "",
     serial_number: "",
     brand: "",
     model: "",
@@ -3760,9 +3793,8 @@ function AssetRegistry({ currentUser }) {
       } finally {
         setIsRefreshingAssets(false);
       }
-      setRegisterSuccess("Asset registered successfully.");
+      setRegisterSuccess(`Asset registered successfully. Property Number: ${created.property_number}`);
       setRegisterValues({
-        property_number: "",
         serial_number: "",
         brand: "",
         model: "",
@@ -3799,6 +3831,7 @@ function AssetRegistry({ currentUser }) {
         ["Needs Encoding", `${needsEncodingCount}`, AlertTriangle],
       ]}
     >
+      <DonationReviewQueue type="asset" />
       <DataToolbar searchText={searchText} onSearchChange={setSearchText} />
       <div className="data-toolbar" style={{ marginTop: -4 }}>
         <label>
@@ -3880,13 +3913,7 @@ function AssetRegistry({ currentUser }) {
                 </label>
                 <label>
                   Property Number
-                  <input
-                    value={registerValues.property_number}
-                    onChange={(event) =>
-                      updateRegisterField("property_number", event.target.value)
-                    }
-                    placeholder="Auto-generated if left blank"
-                  />
+                  <input value="Auto-generated" readOnly disabled />
                 </label>
                 <label>
                   Serial Number
@@ -12357,6 +12384,7 @@ function SuppliesPage({ currentUser }) {
         </>
       }
     >
+      <DonationReviewQueue type="supply" />
       {error && <div className="form-message error">{error}</div>}
       <SuccessModal message={success} />
 
@@ -16079,7 +16107,6 @@ function OcrPage() {
   const lastOcrImageKeyRef = useRef("");
   const ocrProcessingRef = useRef(false);
   const [formValues, setFormValues] = useState({
-    property_number: "",
     serial_number: "",
     brand: "",
     model: "",
@@ -16280,7 +16307,6 @@ function OcrPage() {
 
         return {
           ...current,
-          property_number: structuredData.property_number || "",
           serial_number: structuredData.serial_number || "",
           brand: structuredData.brand || "",
           model: structuredData.model || "",
@@ -16349,8 +16375,8 @@ function OcrPage() {
         ocr_scan_id: ocrResult?.scan_id || null,
       };
 
-      await pcmsApi.createAsset(payload);
-      setSuccessMessage("Asset registered successfully.");
+      const created = await pcmsApi.createAsset(payload);
+      setSuccessMessage(`Asset registered successfully. Property Number: ${created.property_number}`);
       setSelectedImage(null);
       setPreviewUrl("");
       setOcrResult(null);
@@ -16364,7 +16390,6 @@ function OcrPage() {
         .then(setOcrHistory)
         .catch(() => {});
       setFormValues({
-        property_number: "",
         serial_number: "",
         brand: "",
         model: "",
@@ -16435,7 +16460,6 @@ function OcrPage() {
     setSuccessMessage("");
     setFieldErrors({});
     setFormValues({
-      property_number: "",
       serial_number: "",
       brand: "",
       model: "",
@@ -16560,21 +16584,9 @@ function OcrPage() {
           {error && <div className="form-message error">{error}</div>}
           <SuccessModal message={successMessage} />
           <form onSubmit={handleSubmit} className="ocr-form">
-            <div className={`field-row ${fieldErrors.property_number ? "has-error" : ""}`}>
+            <div className="field-row">
               <label>Property Number</label>
-              <input
-                value={formValues.property_number}
-                onChange={(event) =>
-                  updateField("property_number", event.target.value)
-                }
-                aria-invalid={Boolean(fieldErrors.property_number)}
-              />
-              {fieldErrors.property_number && (
-                <small className="input-error-message">{fieldErrors.property_number}</small>
-              )}
-              {!fieldErrors.property_number && (
-                <small>{fieldStatus("property_number", formValues.property_number)}</small>
-              )}
+              <input value="Auto-generated" readOnly disabled />
             </div>
             <div className="field-row">
               <label>Asset Name</label>
@@ -16686,7 +16698,7 @@ function OcrPage() {
               <small>{fieldStatus("quantity", formValues.quantity)}</small>
             </div>
             <div className="field-row">
-              <label>Warranty Until</label>
+              <label>Warranty Until (Optional)</label>
               <input
                 type="date"
                 value={formValues.warranty_until}
@@ -17552,11 +17564,38 @@ function ReportsPage() {
   const [analyticsData, setAnalyticsData] = useState(null);
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
   const [analyticsError, setAnalyticsError] = useState(null);
+  const [departments, setDepartments] = useState([]);
+  const [departmentLoadError, setDepartmentLoadError] = useState(null);
+  const [draftFilters, setDraftFilters] = useState({
+    department_id: "",
+    date_from: "",
+    date_to: "",
+  });
+  const [appliedFilters, setAppliedFilters] = useState({
+    department_id: "",
+    date_from: "",
+    date_to: "",
+  });
   const reportRef = useRef(null);
+
+  useEffect(() => {
+    let mounted = true;
+    pcmsApi.departments()
+      .then((response) => {
+        if (mounted) setDepartments(Array.isArray(response) ? response : response?.data || []);
+      })
+      .catch((loadError) => {
+        if (mounted) setDepartmentLoadError(loadError?.message || "Unable to load departments.");
+      });
+
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   useLiveSync(async () => {
     if (!selectedReport) return;
-    const response = await pcmsApi.generateReport(selectedReport);
+    const response = await pcmsApi.generateReport(selectedReport, appliedFilters);
     setReportData(response?.data || response || {});
   }, { enabled: !!selectedReport, intervalMs: 60000 });
 
@@ -17665,7 +17704,7 @@ function ReportsPage() {
     setGeneratingReportIds((current) => new Set(current).add(reportType));
     try {
       setError(null);
-      const response = await pcmsApi.generateReport(reportType);
+      const response = await pcmsApi.generateReport(reportType, appliedFilters);
       const payload = response?.data || response || {};
       setReportData(payload);
       setSelectedReport(reportType);
@@ -17681,11 +17720,11 @@ function ReportsPage() {
     }
   };
 
-  const loadAnalytics = async () => {
+  const loadAnalytics = async (filters = appliedFilters) => {
     setAnalyticsLoading(true);
     setAnalyticsError(null);
     try {
-      const response = await pcmsApi.dashboard();
+      const response = await pcmsApi.reportsAnalytics(filters);
       setAnalyticsData(response?.data || response || {});
     } catch (loadError) {
       setAnalyticsError(loadError?.message || "Unable to load analytics.");
@@ -17696,7 +17735,34 @@ function ReportsPage() {
 
   const openAnalytics = () => {
     setActiveView("analytics");
-    if (!analyticsData) loadAnalytics();
+    loadAnalytics(appliedFilters);
+  };
+
+  const applyFilters = () => {
+    if (draftFilters.date_from && draftFilters.date_to && draftFilters.date_to < draftFilters.date_from) {
+      setError("The end date must be on or after the start date.");
+      return;
+    }
+
+    setError(null);
+    setAppliedFilters({ ...draftFilters });
+    setReportData(null);
+    setSelectedReport(null);
+    if (activeView === "analytics") {
+      loadAnalytics(draftFilters);
+    }
+  };
+
+  const clearFilters = () => {
+    const emptyFilters = { department_id: "", date_from: "", date_to: "" };
+    setDraftFilters(emptyFilters);
+    setAppliedFilters(emptyFilters);
+    setError(null);
+    setReportData(null);
+    setSelectedReport(null);
+    if (activeView === "analytics") {
+      loadAnalytics(emptyFilters);
+    }
   };
 
   const handleDownload = async (format) => {
@@ -17742,6 +17808,52 @@ function ReportsPage() {
       {error && <div className="form-message error">{error}</div>}
       <SuccessModal message={success} />
 
+      <section className="panel reports-filter-panel" aria-label="Report filters">
+        <div className="reports-filter-heading">
+          <div>
+            <h3>Filter results</h3>
+            <p>Choose a department and date range for reports and analytics.</p>
+          </div>
+        </div>
+        {departmentLoadError && <div className="form-message error" role="alert">{departmentLoadError}</div>}
+        <div className="reports-filter-controls">
+          <label>
+            <span>Department</span>
+            <select
+              value={draftFilters.department_id}
+              onChange={(event) => setDraftFilters((current) => ({ ...current, department_id: event.target.value }))}
+            >
+              <option value="">All departments</option>
+              {departments.map((department) => (
+                <option key={department.id} value={department.id}>{department.name}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            <span>From</span>
+            <input
+              type="date"
+              value={draftFilters.date_from}
+              max={draftFilters.date_to || undefined}
+              onChange={(event) => setDraftFilters((current) => ({ ...current, date_from: event.target.value }))}
+            />
+          </label>
+          <label>
+            <span>To</span>
+            <input
+              type="date"
+              value={draftFilters.date_to}
+              min={draftFilters.date_from || undefined}
+              onChange={(event) => setDraftFilters((current) => ({ ...current, date_to: event.target.value }))}
+            />
+          </label>
+          <div className="reports-filter-actions">
+            <button type="button" className="primary-button" onClick={applyFilters}>Apply filters</button>
+            <button type="button" className="secondary-button" onClick={clearFilters}>Clear</button>
+          </div>
+        </div>
+      </section>
+
       <div className="reports-view-switch" role="tablist" aria-label="Reports and analytics">
         <button
           type="button"
@@ -17773,7 +17885,7 @@ function ReportsPage() {
             <button
               type="button"
               className="secondary-button"
-              onClick={loadAnalytics}
+              onClick={() => loadAnalytics(appliedFilters)}
               disabled={analyticsLoading}
             >
               <RefreshCw size={15} className={analyticsLoading ? "spin" : ""} />
@@ -20200,4 +20312,8 @@ function HeadsetIcon() {
   return <Activity size={18} />;
 }
 
-createRoot(document.getElementById("root")).render(<App />);
+const rootElement = document.getElementById("root");
+const existingRoot = globalThis.__PCMS_REACT_ROOT__;
+const root = existingRoot || createRoot(rootElement);
+globalThis.__PCMS_REACT_ROOT__ = root;
+root.render(<App />);

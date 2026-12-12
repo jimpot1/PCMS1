@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 
-const DEFAULT_SYNC_INTERVAL_MS = 20000;
+const DEFAULT_SYNC_INTERVAL_MS = 60000;
 
 export default function useLiveSync(
   refresh,

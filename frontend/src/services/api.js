@@ -2,6 +2,7 @@ import { clearPcmsAuthState } from './auth';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "/api";
 const STORAGE_PUBLIC_URL = import.meta.env.VITE_STORAGE_PUBLIC_URL || "";
+const inflightGetRequests = new Map();
 
 export function assetQrCodeUrl(path) {
   if (!path || path === "0" || path === 0) return null;
@@ -60,18 +61,69 @@ async function request(path, options = {}) {
     headers.set("X-XSRF-TOKEN", xsrfTokenValue);
   }
 
-  const response = await fetchWithTimeout(
-    `${API_BASE_URL}${path}`,
+  const requestUrl = `${API_BASE_URL}${path}`;
+  const dedupeKey = method === "GET" ? requestUrl : null;
+  if (dedupeKey && inflightGetRequests.has(dedupeKey)) {
+    return inflightGetRequests.get(dedupeKey);
+  }
+
+  const requestPromise = fetchWithTimeout(
+    requestUrl,
     {
       ...options,
       cache: options.cache || "no-store",
       headers,
       credentials: "include",
     },
-    20000,
+    options.timeoutMs || 8000,
   ).catch((error) => {
     throw normalizeFetchError(error);
+  }).then(async (response) => {
+    const contentType = response.headers.get("Content-Type") || "";
+    const payload = contentType.includes("application/json")
+      ? await response.json().catch(() => ({}))
+      : { message: await response.text().catch(() => "") };
+
+    if (!response.ok) {
+      if (response.status === 401) {
+        clearPcmsAuthState();
+      }
+      if (response.status === 422) {
+        throw new Error(JSON.stringify({
+          status: response.status,
+          payload,
+          userMessage: normalizeApiErrorMessage(payload, response.status),
+        }));
+      }
+      throw new Error(normalizeApiErrorMessage(payload, response.status));
+    }
+
+    if (
+      ["POST", "PUT", "PATCH", "DELETE"].includes(method) &&
+      typeof window !== "undefined"
+    ) {
+      window.dispatchEvent(
+        new CustomEvent("pcms:dataChanged", { detail: { path, method } }),
+      );
+    }
+
+    return payload;
   });
+
+  if (dedupeKey) {
+    inflightGetRequests.set(dedupeKey, requestPromise);
+    requestPromise.finally(() => {
+      if (inflightGetRequests.get(dedupeKey) === requestPromise) {
+        inflightGetRequests.delete(dedupeKey);
+      }
+    });
+  }
+
+  return requestPromise;
+}
+
+  /*
+  const response = await requestPromise;
 
   const contentType = response.headers.get("Content-Type") || "";
   const payload = contentType.includes("application/json")
@@ -142,6 +194,8 @@ async function request(path, options = {}) {
   return payload;
 }
 
+*/
+
 function normalizeApiErrorMessage(payload, status) {
   const rawMessage = payload?.message || payload?.error || "";
 
@@ -178,7 +232,7 @@ function uuidv4() {
   return `asset-${Math.random().toString(36).substring(2, 10)}-${Date.now()}`;
 }
 
-function fetchWithTimeout(resource, options = {}, timeoutMs = 20000) {
+function fetchWithTimeout(resource, options = {}, timeoutMs = 8000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -271,7 +325,6 @@ export async function fetchBackendAssets({ limit = 200, search = "" } = {}) {
 
 export async function createBackendAsset(payload) {
   const record = {
-    property_number: payload.property_number || undefined,
     serial_number: payload.serial_number || null,
     name: payload.name,
     unit: payload.unit || "pieces",
@@ -1295,8 +1348,23 @@ export async function analyzeAnomalies() {
   return request("/inventory-monitoring/analyze", { method: "POST" });
 }
 
-export async function generateReport(reportType) {
-  return request(`/reports/${encodeURIComponent(reportType)}`);
+function reportFilterQuery(filters = {}) {
+  const params = new URLSearchParams();
+  Object.entries(filters).forEach(([key, value]) => {
+    if (value !== "" && value !== null && value !== undefined) {
+      params.set(key, value);
+    }
+  });
+  const query = params.toString();
+  return query ? `?${query}` : "";
+}
+
+export async function generateReport(reportType, filters = {}) {
+  return request(`/reports/${encodeURIComponent(reportType)}${reportFilterQuery(filters)}`);
+}
+
+export async function fetchReportsAnalytics(filters = {}) {
+  return request(`/reports/analytics${reportFilterQuery(filters)}`);
 }
 
 export async function fetchSystemSettings() { return request("/system-settings"); }
@@ -1345,6 +1413,86 @@ export async function markAllNotificationsRead() {
 export async function markNotificationRead(source, id) {
   return request(`/notifications/${source}/${id}/read`, {
     method: "PATCH",
+  });
+}
+
+export async function fetchDonationHandoverItems(type) {
+  const query = type ? `?type=${encodeURIComponent(type)}` : "";
+  return request(`/donation-handover-items${query}`);
+}
+
+export async function fetchDonationHandoverReferenceData() {
+  return request("/donation-handover/reference-data");
+}
+
+export async function approveDonationHandoverItem(id, payload) {
+  return request(`/donation-handover-items/${encodeURIComponent(id)}/approve`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function rejectDonationHandoverItem(id, payload) {
+  return request(`/donation-handover-items/${encodeURIComponent(id)}/reject`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateDonationHandoverItemDetails(id, payload) {
+  return request(`/donation-handover-items/${encodeURIComponent(id)}/details`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchOsasSupplyIncidents({ status, limit = 100 } = {}) {
+  const query = new URLSearchParams({ per_page: String(limit) });
+  if (status) query.set("status", status);
+  const response = await request(`/osas/supply-incidents?${query.toString()}`);
+  return response?.data || [];
+}
+
+export async function fetchOsasSupplyIncidentReferenceData() {
+  return request("/osas/supply-incidents/reference-data");
+}
+
+export async function approveOsasSupplyIncidentItem(id, payload) {
+  return request(`/osas/supply-incidents/items/${encodeURIComponent(id)}/approve`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function rejectOsasSupplyIncidentItem(id, payload) {
+  return request(`/osas/supply-incidents/items/${encodeURIComponent(id)}/reject`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchForwardedClinicRequests({ search = "", campus_id = "", status = "", limit = 20, offset = 0, sync = false } = {}) {
+  const query = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  if (search) query.set("search", search);
+  if (campus_id) query.set("campus_id", campus_id);
+  if (status) query.set("status", status);
+  if (sync) query.set("sync", "1");
+  return request(`/osas/clinic-forwards?${query.toString()}`, { timeoutMs: 15000 });
+}
+
+export async function provideForwardedClinicRequest(clinicRequestCode) {
+  return request(`/osas/clinic-forwards/${encodeURIComponent(clinicRequestCode)}/provide`, {
+    method: "PATCH",
+    body: JSON.stringify({}),
+    timeoutMs: 15000,
+  });
+}
+
+export async function unableToProvideForwardedClinicRequest(clinicRequestCode, payload) {
+  return request(`/osas/clinic-forwards/${encodeURIComponent(clinicRequestCode)}/unable-to-provide`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+    timeoutMs: 15000,
   });
 }
 
@@ -1415,6 +1563,18 @@ export const pcmsApi = {
   deleteDepartment: (id) => deleteDepartment(id),
   markAllNotificationsRead: () => markAllNotificationsRead(),
   markNotificationRead: (source, id) => markNotificationRead(source, id),
+  donationHandoverItems: (type) => fetchDonationHandoverItems(type),
+  donationHandoverReferenceData: () => fetchDonationHandoverReferenceData(),
+  approveDonationHandoverItem: (id, payload) => approveDonationHandoverItem(id, payload),
+  rejectDonationHandoverItem: (id, payload) => rejectDonationHandoverItem(id, payload),
+  updateDonationHandoverItemDetails: (id, payload) => updateDonationHandoverItemDetails(id, payload),
+  osasSupplyIncidents: (opts) => fetchOsasSupplyIncidents(opts),
+  osasSupplyIncidentReferenceData: () => fetchOsasSupplyIncidentReferenceData(),
+  approveOsasSupplyIncidentItem: (id, payload) => approveOsasSupplyIncidentItem(id, payload),
+  rejectOsasSupplyIncidentItem: (id, payload) => rejectOsasSupplyIncidentItem(id, payload),
+  forwardedClinicRequests: (opts) => fetchForwardedClinicRequests(opts),
+  provideForwardedClinicRequest: (code) => provideForwardedClinicRequest(code),
+  unableToProvideForwardedClinicRequest: (code, payload) => unableToProvideForwardedClinicRequest(code, payload),
   asset: (id) => fetchBackendAsset(id),
   assetHistory: (id) => fetchAssetHistory(id),
   assetUnits: (id) => fetchAssetUnits(id),
@@ -1555,7 +1715,8 @@ export const pcmsApi = {
   resolveAnomaly: (id) => resolveAnomaly(id),
   explainAnomaly: (id) => explainAnomaly(id),
   analyzeAnomalies: () => analyzeAnomalies(),
-  generateReport: (type) => generateReport(type),
+  generateReport: (type, filters) => generateReport(type, filters),
+  reportsAnalytics: (filters) => fetchReportsAnalytics(filters),
   reports: (type) => generateReport(type),
   fetchUsers: (opts) => fetchUsers(opts),
   users: (opts) => fetchUsers(opts),

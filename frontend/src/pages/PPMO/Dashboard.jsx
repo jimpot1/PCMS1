@@ -37,6 +37,19 @@ export default function PPMODashboard() {
   useEffect(() => {
     let active = true;
     let requestInFlight = false;
+    const cacheKey = 'pcms:ppmo-dashboard:v1';
+
+    try {
+      const cached = JSON.parse(localStorage.getItem(cacheKey) || 'null');
+      if (cached && (Date.now() - Number(cached.cachedAt || 0) < 5 * 60 * 1000)) {
+        if (cached.releaseQueue) setReleaseQueue(cached.releaseQueue);
+        if (cached.metrics) setMetrics(cached.metrics);
+        hasLoaded.current = true;
+        setLoading(false);
+      }
+    } catch {
+      localStorage.removeItem(cacheKey);
+    }
 
     const loadDashboard = async () => {
       if (requestInFlight) return;
@@ -70,6 +83,20 @@ export default function PPMODashboard() {
         hasLoaded.current = true;
         setLoading(false);
         setRefreshing(false);
+
+        if (queueResult.status === 'fulfilled' || metricsResult.status === 'fulfilled') {
+          try {
+            localStorage.setItem(cacheKey, JSON.stringify({
+              cachedAt: Date.now(),
+              releaseQueue: queueResult.status === 'fulfilled'
+                ? { purchaseRequests: Array.isArray(queueResult.value?.purchaseRequests) ? queueResult.value.purchaseRequests : [], gatePasses: Array.isArray(queueResult.value?.gatePasses) ? queueResult.value.gatePasses : [] }
+                : releaseQueue,
+              metrics: metricsResult.status === 'fulfilled' ? metricsResult.value : metrics,
+            }));
+          } catch {
+            // Storage can be unavailable in privacy modes; network data remains usable.
+          }
+        }
       }
 
       requestInFlight = false;
@@ -78,7 +105,7 @@ export default function PPMODashboard() {
     loadDashboard();
     const interval = setInterval(() => {
       if (document.visibilityState === 'visible') loadDashboard();
-    }, 20000);
+    }, 60000);
     window.addEventListener('pcms:dataChanged', loadDashboard);
     window.addEventListener('pcms:anomaly-data-changed', loadDashboard);
     window.addEventListener('focus', loadDashboard);

@@ -32,4 +32,9 @@ return [
         'callback_url' => env('OSAS_CALLBACK_URL'),
         'callback_token' => env('OSAS_CALLBACK_TOKEN'),
     ],
+
+    'osas_clinic_forwards' => [
+        'url' => env('OSAS_SUPABASE_URL'),
+        'service_role_key' => env('OSAS_SUPABASE_SERVICE_ROLE_KEY'),
+    ],
 ];

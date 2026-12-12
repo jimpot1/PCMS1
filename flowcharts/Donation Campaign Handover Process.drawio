@@ -1,0 +1,100 @@
+<mxfile host="app.diagrams.net" modified="2026-12-09T15:45:00.000Z" agent="Copilot" version="24.7.17" type="device">
+  <diagram id="donation-handover" name="Donation Campaign Handover">
+    <mxGraphModel dx="1600" dy="1000" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1600" pageHeight="1000" math="0" shadow="0">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+        <mxCell id="lane-ams" value="BCP AMS — Donor Campaign Tool" style="swimlane;horizontal=1;startSize=36;fillColor=#f7d8f6;swimlaneFillColor=#ffffff;strokeColor=#a64ca6;fontStyle=1;fontSize=15;" vertex="1" parent="1">
+          <mxGeometry x="30" y="40" width="360" height="900" as="geometry"/>
+        </mxCell>
+        <mxCell id="lane-pcms" value="PCMS — Secure Handover Intake" style="swimlane;horizontal=1;startSize=36;fillColor=#d9e8fb;swimlaneFillColor=#ffffff;strokeColor=#6c8ebf;fontStyle=1;fontSize=15;" vertex="1" parent="1">
+          <mxGeometry x="410" y="40" width="440" height="900" as="geometry"/>
+        </mxCell>
+        <mxCell id="lane-custodian" value="PCMS — Property Custodian Review" style="swimlane;horizontal=1;startSize=36;fillColor=#ead8c7;swimlaneFillColor=#ffffff;strokeColor=#9b6b43;fontStyle=1;fontSize=15;" vertex="1" parent="1">
+          <mxGeometry x="870" y="40" width="690" height="900" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="campaign-end" value="Campaign reaches&#xa;end date" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f7d8f6;strokeColor=#a64ca6;fontStyle=1;fontSize=14;" vertex="1" parent="lane-ams">
+          <mxGeometry x="45" y="75" width="270" height="65" as="geometry"/>
+        </mxCell>
+        <mxCell id="reconcile" value="Reconcile physical-item&#xa;donations and quantities" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f7d8f6;strokeColor=#a64ca6;fontSize=14;" vertex="1" parent="lane-ams">
+          <mxGeometry x="45" y="175" width="270" height="75" as="geometry"/>
+        </mxCell>
+        <mxCell id="build-report" value="Prepare one consolidated campaign report&#xa;Campaign/report reference + itemized assets and supplies&#xa;No donor personal data unless required" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f7d8f6;strokeColor=#a64ca6;fontSize=13;" vertex="1" parent="lane-ams">
+          <mxGeometry x="45" y="285" width="270" height="105" as="geometry"/>
+        </mxCell>
+        <mxCell id="source-outbox" value="Save immutable outbox snapshot&#xa;Idempotency key + payload hash&#xa;Status: awaiting_confirmation" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f7d8f6;strokeColor=#a64ca6;fontSize=13;" vertex="1" parent="lane-ams">
+          <mxGeometry x="45" y="430" width="270" height="90" as="geometry"/>
+        </mxCell>
+        <mxCell id="source-status" value="Record PCMS receipt and poll for&#xa;per-item review outcomes" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f7d8f6;strokeColor=#a64ca6;fontSize=13;" vertex="1" parent="lane-ams">
+          <mxGeometry x="45" y="700" width="270" height="75" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="receive-api" value="POST consolidated report to PCMS API&#xa;HTTPS + dedicated server-to-server bearer token&#xa;Never share database/service-role credentials" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d9e8fb;strokeColor=#6c8ebf;fontSize=13;" vertex="1" parent="lane-pcms">
+          <mxGeometry x="40" y="100" width="360" height="95" as="geometry"/>
+        </mxCell>
+        <mxCell id="validate" value="Authenticate sender; validate schema, quantities,&#xa;campaign reference, item types and duplicates" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d9e8fb;strokeColor=#6c8ebf;fontSize=13;" vertex="1" parent="lane-pcms">
+          <mxGeometry x="40" y="235" width="360" height="80" as="geometry"/>
+        </mxCell>
+        <mxCell id="valid-decision" value="Valid&#xa;report?" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontStyle=1;fontSize=14;" vertex="1" parent="lane-pcms">
+          <mxGeometry x="145" y="350" width="150" height="95" as="geometry"/>
+        </mxCell>
+        <mxCell id="validation-error" value="Return 4xx validation error&#xa;Do not stage incomplete or invalid data" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=13;" vertex="1" parent="lane-pcms">
+          <mxGeometry x="40" y="500" width="170" height="80" as="geometry"/>
+        </mxCell>
+        <mxCell id="stage-report" value="Save report + separate item rows&#xa;Status: pending_review&#xa;No asset/supply inventory record yet" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d9e8fb;strokeColor=#6c8ebf;fontStyle=1;fontSize=13;" vertex="1" parent="lane-pcms">
+          <mxGeometry x="230" y="500" width="170" height="90" as="geometry"/>
+        </mxCell>
+        <mxCell id="received-ack" value="Return 202 Received / Pending Review&#xa;Same report reference is safe to retry" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d9e8fb;strokeColor=#6c8ebf;fontSize=13;" vertex="1" parent="lane-pcms">
+          <mxGeometry x="40" y="640" width="360" height="75" as="geometry"/>
+        </mxCell>
+        <mxCell id="notify-reviewers" value="Create in-app notification for each pending item&#xa;Asset → Asset Registry review queue&#xa;Supply → Supplies Inventory review queue" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d9e8fb;strokeColor=#6c8ebf;fontSize=13;" vertex="1" parent="lane-pcms">
+          <mxGeometry x="40" y="765" width="360" height="90" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="custodian-check" value="Open the notification in the matching module.&#xa;Compare each line item with the physical handover; verify quantity, condition, and details.&#xa;Map it to a PCMS department/category." style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ead8c7;strokeColor=#9b6b43;fontSize=13;" vertex="1" parent="lane-custodian">
+          <mxGeometry x="45" y="105" width="600" height="105" as="geometry"/>
+        </mxCell>
+        <mxCell id="inspection-decision" value="Item verified&#xa;and accepted?" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontStyle=1;fontSize=14;" vertex="1" parent="lane-custodian">
+          <mxGeometry x="270" y="255" width="150" height="100" as="geometry"/>
+        </mxCell>
+        <mxCell id="asset-route" value="ASSET&#xa;Create asset record; assign PCMS property number, category, condition, department and QR/unit tracking" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ead8c7;strokeColor=#9b6b43;fontSize=13;" vertex="1" parent="lane-custodian">
+          <mxGeometry x="45" y="440" width="275" height="105" as="geometry"/>
+        </mxCell>
+        <mxCell id="supply-route" value="SUPPLY&#xa;Create supply record; record accepted quantity as stock-in movement with department and campaign reference" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ead8c7;strokeColor=#9b6b43;fontSize=13;" vertex="1" parent="lane-custodian">
+          <mxGeometry x="370" y="440" width="275" height="105" as="geometry"/>
+        </mxCell>
+        <mxCell id="type-decision" value="Donation&#xa;type?" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontStyle=1;fontSize=14;" vertex="1" parent="lane-custodian">
+          <mxGeometry x="270" y="605" width="150" height="95" as="geometry"/>
+        </mxCell>
+        <mxCell id="reject-item" value="Reject this item only; require reason and retain it in the review history. Other campaign items can still be accepted." style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=13;" vertex="1" parent="lane-custodian">
+          <mxGeometry x="45" y="745" width="275" height="85" as="geometry"/>
+        </mxCell>
+        <mxCell id="final-status" value="Update item outcome and audit log.&#xa;Report remains pending/partially processed until all items are decided; then expose final per-item outcomes to BCP AMS." style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ead8c7;strokeColor=#9b6b43;fontSize=13;" vertex="1" parent="lane-custodian">
+          <mxGeometry x="370" y="745" width="275" height="85" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="e1" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeColor=#666666;" edge="1" parent="1" source="campaign-end" target="reconcile"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e2" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeColor=#666666;" edge="1" parent="1" source="reconcile" target="build-report"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e3" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeColor=#666666;" edge="1" parent="1" source="build-report" target="source-outbox"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e4" value="HTTPS report" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeColor=#6c8ebf;fontSize=12;" edge="1" parent="1" source="source-outbox" target="receive-api"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e5" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeColor=#666666;" edge="1" parent="1" source="receive-api" target="validate"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e6" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeColor=#666666;" edge="1" parent="1" source="validate" target="valid-decision"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e7" value="No" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeColor=#b85450;fontSize=12;" edge="1" parent="1" source="valid-decision" target="validation-error"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e8" value="Yes" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeColor=#6c8ebf;fontSize=12;" edge="1" parent="1" source="valid-decision" target="stage-report"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e9" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeColor=#666666;" edge="1" parent="1" source="stage-report" target="received-ack"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e10" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeColor=#666666;" edge="1" parent="1" source="received-ack" target="notify-reviewers"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e11" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeColor=#9b6b43;" edge="1" parent="1" source="notify-reviewers" target="custodian-check"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e12" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeColor=#666666;" edge="1" parent="1" source="custodian-check" target="inspection-decision"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e13" value="No — reject with reason" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeColor=#b85450;fontSize=12;" edge="1" parent="1" source="inspection-decision" target="reject-item"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e14" value="Yes" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeColor=#9b6b43;fontSize=12;" edge="1" parent="1" source="inspection-decision" target="type-decision"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e15" value="Asset" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeColor=#9b6b43;fontSize=12;" edge="1" parent="1" source="type-decision" target="asset-route"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e16" value="Supply" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeColor=#9b6b43;fontSize=12;" edge="1" parent="1" source="type-decision" target="supply-route"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e17" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeColor=#9b6b43;" edge="1" parent="1" source="asset-route" target="final-status"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e18" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeColor=#9b6b43;" edge="1" parent="1" source="supply-route" target="final-status"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e19" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeColor=#9b6b43;" edge="1" parent="1" source="reject-item" target="final-status"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e20" value="GET report status: accepted / rejected per item" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeColor=#6c8ebf;fontSize=12;" edge="1" parent="1" source="final-status" target="source-status"><mxGeometry relative="1" as="geometry"/></mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

@@ -9,6 +9,9 @@ import {
   LogOut,
   Sparkles,
   Gauge,
+  Archive,
+  Boxes,
+  ClipboardList,
 } from "lucide-react";
 
 const menuItems = [
@@ -30,6 +33,27 @@ const menuItems = [
     label: "Inventory Monitoring",
     icon: Gauge,
     to: "/oic/monitoring",
+  },
+  {
+    id: "assets",
+    label: "Asset Registry",
+    icon: Boxes,
+    to: "/oic/assets",
+    roles: ["Property Custodian"],
+  },
+  {
+    id: "supplies",
+    label: "Supplies Inventory",
+    icon: Archive,
+    to: "/oic/supplies",
+    roles: ["Property Custodian", "OIC"],
+  },
+  {
+    id: "clinic-forwards",
+    label: "Forwarded Clinic Requests",
+    icon: ClipboardList,
+    to: "/oic/clinic-forwards",
+    roles: ["Property Custodian"],
   },
   {
     id: "audit",
@@ -77,7 +101,7 @@ export default function OicSidebar({
               <div className="oic-section-title">OIC / PPMO MENU</div>
             )}
             <div>
-              {menuItems.map((item) => {
+              {menuItems.filter((item) => !item.roles || item.roles.includes(currentUser?.role)).map((item) => {
                 const Icon = item.icon;
                 return (
                   <NavLink

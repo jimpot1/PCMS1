@@ -225,14 +225,28 @@ export async function signOut() {
 }
 
 export async function getCurrentSession() {
-  const response = await fetch(`${API_BASE_URL}/auth/me`, {
-    method: 'GET',
-    credentials: 'include',
-    cache: 'no-store',
-    headers: {
-      Accept: 'application/json'
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 10000);
+
+  let response;
+  try {
+    response = await fetch(`${API_BASE_URL}/auth/me`, {
+      method: 'GET',
+      credentials: 'include',
+      cache: 'no-store',
+      signal: controller.signal,
+      headers: {
+        Accept: 'application/json'
+      }
+    });
+  } catch (error) {
+    if (error?.name === 'AbortError') {
+      throw new Error('Session verification timed out. Please refresh or sign in again.');
     }
-  });
+    throw error;
+  } finally {
+    window.clearTimeout(timer);
+  }
 
   if (response.status === 401 || response.status === 419) {
     persistCurrentUser(null);

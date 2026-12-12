@@ -23,6 +23,8 @@ return Application::configure(basePath: dirname(__DIR__))
             'role' => \App\Http\Middleware\EnsureRole::class,
             'delete.admin' => \App\Http\Middleware\EnsureDeleteIsAdmin::class,
             'active.account' => \App\Http\Middleware\EnsureActiveAccount::class,
+            'pagination.bounds' => \App\Http\Middleware\NormalizeApiPagination::class,
+            'cache.invalidate' => \App\Http\Middleware\InvalidatePcmsCaches::class,
         ]);
 
         $middleware->redirectGuestsTo(

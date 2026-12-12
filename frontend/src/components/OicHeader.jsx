@@ -21,6 +21,14 @@ const routeMeta = {
     title: "Reports",
     subtitle: "Export release summaries and audit-ready reports.",
   },
+  "/oic/assets": {
+    title: "Asset Registry",
+    subtitle: "Verify and register donated assets after physical inspection.",
+  },
+  "/oic/supplies": {
+    title: "Supplies Inventory",
+    subtitle: "Verify and receive donated supplies into the selected department.",
+  },
   "/oic/audit": {
     title: "Physical Audit",
     subtitle:

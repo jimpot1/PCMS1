@@ -106,7 +106,8 @@ export function getDefaultHomeScreen(role) {
  * Check if user has permission for an action
  */
 export function hasPermission(role, permission) {
-  const permissions = ROLE_PERMISSIONS[role];
+  const permissions = ROLE_PERMISSIONS[role]
+    || (role === 'Property Custodian' ? ROLE_PERMISSIONS[ROLES.OIC] : undefined);
   return permissions ? permissions[permission] : false;
 }
 

@@ -13,6 +13,7 @@ use App\Http\Controllers\GatePassController;
 use App\Http\Controllers\MaintenanceController;
 use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\OcrController;
+use App\Http\Controllers\OsasClinicForwardController;
 use App\Http\Controllers\OsasSupplyIncidentController;
 use App\Http\Controllers\PurchaseRequestController;
 use App\Http\Controllers\ReceivingWorkflowController;
@@ -34,7 +35,7 @@ Route::get('/integrations/campaign-handover/{reportReference}', [DonationHandove
 Route::post('/integrations/osas/supply-incidents', [OsasSupplyIncidentController::class, 'receive'])
     ->middleware('throttle:30,1');
 
-Route::middleware(['web', 'auth:sanctum', 'active.account', 'delete.admin'])->group(function () {
+Route::middleware(['web', 'auth:sanctum', 'active.account', 'delete.admin', 'pagination.bounds', 'cache.invalidate'])->group(function () {
     Route::get('/dashboard', DashboardController::class);
     Route::get('/ppmo/metrics', [DashboardController::class, 'ppmoMetrics'])->middleware('role:PPMO Staff,Property Custodian,OIC');
     Route::get('/notifications', [NotificationController::class, 'index']);
@@ -57,6 +58,15 @@ Route::middleware(['web', 'auth:sanctum', 'active.account', 'delete.admin'])->gr
             Route::get('/', [OsasSupplyIncidentController::class, 'index']);
             Route::patch('/items/{item}/approve', [OsasSupplyIncidentController::class, 'approve']);
             Route::patch('/items/{item}/reject', [OsasSupplyIncidentController::class, 'reject']);
+        });
+    Route::middleware('role:System Administrator,PPMO Staff,Property Custodian,OIC')
+        ->prefix('osas/clinic-forwards')
+        ->group(function () {
+            Route::get('/', [OsasClinicForwardController::class, 'index']);
+            Route::patch('/{clinicRequestCode}/provide', [OsasClinicForwardController::class, 'provide'])
+                ->where('clinicRequestCode', '[A-Za-z0-9._-]+');
+            Route::patch('/{clinicRequestCode}/unable-to-provide', [OsasClinicForwardController::class, 'unableToProvide'])
+                ->where('clinicRequestCode', '[A-Za-z0-9._-]+');
         });
     Route::get('/activity-logs', [ActivityLogController::class, 'index']);
 

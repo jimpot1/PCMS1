@@ -13,6 +13,7 @@ import {
   FileBarChart2,
   Home,
   ClipboardCheck,
+  ClipboardPlus,
   FileText,
   Gauge,
   PackageCheck,
@@ -51,6 +52,7 @@ const sidebarSections = [
     title: 'Inventory',
     items: [
       { id: 'supplies', label: 'Supplies Inventory', icon: Archive, to: '/ppmo/supplies' },
+      { id: 'clinic-forwards', label: 'Forwarded Clinic Requests', icon: ClipboardPlus, to: '/ppmo/clinic-forwards' },
       { id: 'departments', label: 'Department', icon: Building2, to: '/ppmo/departments' },
       { id: 'monitoring', label: 'Inventory Monitoring', icon: Gauge, to: '/ppmo/monitoring' }
     ]
